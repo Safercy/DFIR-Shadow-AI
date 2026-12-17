@@ -1,0 +1,98 @@
+name: Custom.Linux.Applications.ClaudeCode.SessionExtraction
+type: CLIENT
+description: Streams Claude Code session and prompt-history JSONL on Linux. Projects one row per transcript entry and never reads a whole transcript into memory. Tool results remain excluded unless IncludeToolResults is enabled.
+precondition: SELECT OS FROM info() WHERE OS = 'linux'
+parameters:
+  - name: PasswordFile
+    default: /etc/passwd
+    description: passwd file used for user and home enumeration; override for mounted evidence or fixtures.
+  - name: UserRegex
+    default: .
+    type: regex
+  - name: Accessor
+    default: file
+  - name: IncludeToolResults
+    type: bool
+    default: false
+  - name: UploadRaw
+    type: bool
+    default: false
+resources:
+  timeout: 600
+  max_upload_bytes: 1073741824
+export: |-
+  LET Users <= SELECT User, Homedir FROM Artifact.Linux.Sys.Users(PasswordFile=PasswordFile)
+   WHERE User =~ UserRegex AND Homedir
+  LET SessionFiles <= SELECT * FROM foreach(row=Users, query={
+   SELECT User, Homedir, OSPath AS SessionFile, Size, Mtime, Ctime, Btime
+   FROM glob(accessor=Accessor, globs=[Homedir + '/.claude/projects/**/*.jsonl', Homedir + '/.claude/projects/**/*.jsonl.superseded-*', Homedir + '/.claude/projects/**/*.jsonl.orphaned-*'])
+   WHERE NOT IsDir
+  })
+  LET Entries <= SELECT * FROM foreach(row=SessionFiles, query={
+   SELECT User, Homedir, SessionFile, Size AS SessionFileSize,
+    Mtime AS SessionFileMtime, count() AS SourceLine,
+    get(item=scope(), field='type') AS EntryType, get(item=scope(), field='uuid') AS MessageId, get(item=scope(), field='parentUuid') AS ParentMessageId,
+    get(item=scope(), field='sessionId') AS ConversationId, get(item=scope(), field='timestamp') AS TimestampRaw,
+    get(item=scope(), field='cwd') AS Cwd, get(item=scope(), field='gitBranch') AS GitBranch,
+    get(item=scope(), field='version') AS ClaudeCodeVersion,
+    get(item=scope(), field='isSidechain') AS IsSidechain,
+    get(item=scope(), field='agentId') AS AgentId,
+    get(item=scope(), field='message') AS Message,
+    if(condition=IncludeToolResults, then=get(item=scope(), field='toolUseResult')) AS ToolUseResult
+   FROM parse_jsonl(filename=SessionFile, accessor=Accessor)
+   LIMIT 10000
+  })
+  LET MessageBlocks <= SELECT * FROM foreach(row=Entries, query={
+   SELECT User, SessionFile, SourceLine, ConversationId, MessageId,
+    ParentMessageId, EntryType, TimestampRaw, Cwd, GitBranch,
+    ClaudeCodeVersion, Message.model AS Model, IsSidechain, AgentId,
+    _key AS BlockIndex, _value AS Block
+   FROM items(item=Message.content)
+   WHERE _value.type
+  })
+  LET HistoryFiles <= SELECT * FROM foreach(row=Users, query={
+   SELECT User, Homedir, OSPath AS HistoryFile, Size, Mtime
+   FROM glob(accessor=Accessor, globs=Homedir + '/.claude/history.jsonl') WHERE NOT IsDir
+  })
+sources:
+  - name: Sessions
+    query: |
+      SELECT User, SessionFile AS SourcePath, SourceLine, ConversationId,
+       MessageId, ParentMessageId, EntryType, Message.role AS Role, TimestampRaw,
+       Cwd, GitBranch, ClaudeCodeVersion, Message.model AS Model, IsSidechain, AgentId,
+       if(condition=format(format='%T', args=Message.content) = 'string', then=Message.content) AS Content, ToolUseResult,
+       Message.usage.input_tokens AS InputTokens, Message.usage.output_tokens AS OutputTokens,
+       Message.usage.cache_creation_input_tokens AS CacheCreationInputTokens,
+       Message.usage.cache_read_input_tokens AS CacheReadInputTokens,
+       SessionFileSize, SessionFileMtime, 'ClaudeCodeSessionJsonl/VQL' AS ExtractionMethod
+      FROM Entries
+  - name: MessageBlocks
+    query: |
+      SELECT User, SessionFile AS SourcePath, SourceLine, ConversationId,
+       MessageId, ParentMessageId, EntryType, TimestampRaw, Cwd, GitBranch,
+       ClaudeCodeVersion, Model, IsSidechain, AgentId, BlockIndex,
+       Block.type AS BlockType, Block.id AS ToolUseId, Block.name AS ToolName,
+       if(condition=Block.type = 'text', then=Block.text,
+        else=if(condition=Block.type = 'thinking', then=Block.thinking,
+         else=if(condition=Block.type = 'tool_result' AND IncludeToolResults,
+          then=Block.content))) AS Content,
+       Block.input.command AS BashCommand, Block.input.file_path AS FilePath,
+       Block.input.pattern AS Pattern, Block.input.query AS Query,
+       Block.input.description AS Description,
+       Block.tool_use_id AS ParentToolUseId, Block.is_error AS IsError,
+       'ClaudeCodeMessageBlock/VQL' AS ExtractionMethod
+      FROM MessageBlocks
+  - name: PromptHistory
+    query: |
+      SELECT * FROM foreach(row=HistoryFiles, query={
+       SELECT User, HistoryFile AS SourcePath, count() AS SourceLine,
+        get(item=scope(), field='sessionId') AS ConversationId, get(item=scope(), field='timestamp') AS TimestampRaw,
+        get(item=scope(), field='project') AS Project, get(item=scope(), field='display') AS Content,
+        'ClaudeCodeHistoryJsonl/VQL' AS ExtractionMethod
+       FROM parse_jsonl(filename=HistoryFile, accessor=Accessor)
+       LIMIT 10000
+      })
+  - name: Files
+    query: SELECT User, SessionFile AS SourcePath, Size, Mtime, Ctime, Btime FROM SessionFiles
+  - name: Uploads
+    query: SELECT User, SessionFile AS SourcePath, upload(file=SessionFile, accessor=Accessor) AS Upload FROM SessionFiles WHERE UploadRaw

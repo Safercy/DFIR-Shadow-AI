@@ -1,0 +1,153 @@
+name: Custom.Windows.Applications.FirefliesDesktop.AskFredMessages
+type: CLIENT
+description: |
+  Extracts AskFred user and assistant messages entirely on the client with
+  native VQL. The artifact locates AskFred thread keys in Chromium's legacy
+  block-file HTTP cache, parses EntryStore metadata, reads the exact gzip body,
+  and parses the thread JSON. No Python parser or server-side post-processing
+  is required.
+
+  Scope and limits: validated against Fireflies Desktop 0.1.44. It supports
+  active entries whose response body is gzip-compressed in a 1 KiB Chromium
+  block (address flags 0xB0-0xB3) and stored in data_0..data_255. External-file,
+  sparse, uncompressed, Brotli and other cache layouts are reported but not
+  decoded. Chromium cache is non-transactional while the application runs;
+  collect raw cache files as well when preservation matters.
+parameters:
+  - name: RootGlob
+    default: C:/Users/*/AppData/Roaming/Fireflies
+    description: Fireflies profile root glob. Override for a forensic copy.
+  - name: Accessor
+    default: ntfs
+    description: Use ntfs on live Windows and file for an offline copy.
+  - name: MaxCandidates
+    type: int
+    default: 1000
+  - name: MaxCompressedBytes
+    type: int
+    default: 16777216
+  - name: MaxUncompressedBytes
+    type: int
+    default: 33554432
+resources:
+  timeout: 180
+export: |-
+  LET CacheProfile = '''[
+   ["Addr", 4, [
+    ["BlockNumber", 0, "uint16"],
+    ["FileSelector", 2, "uint8"],
+    ["Flags", 3, "uint8"]
+   ]],
+   ["Entry", 256, [
+    ["EntryHash", 0, "uint32"],
+    ["State", 20, "int32"],
+    ["CreationTimeRaw", 24, "int64"],
+    ["KeyLength", 32, "int32"],
+    ["DataSize0", 40, "int32"],
+    ["DataSize1", 44, "int32"],
+    ["DataAddr0", 56, "Addr"],
+    ["DataAddr1", 60, "Addr"],
+    ["Key", 96, "String", {"length": "x=>x.KeyLength"}]
+   ]]
+  ]'''
+  LET EntryFiles <= SELECT OSPath AS EntryPath, OSPath.Dirname AS CacheDir,
+   parse_string_with_regex(string=OSPath, regex='''(?i)[\\/]+Users[\\/]+(?P<User>[^\\/]+)''').User AS UserProfile
+   FROM glob(globs=RootGlob + '/Cache/Cache_Data/data_1', accessor=Accessor)
+   WHERE NOT IsDir
+  LET Candidates <= SELECT * FROM foreach(row=EntryFiles, query={
+   SELECT EntryPath, CacheDir, UserProfile, String.Offset - 96 AS EntryOffset,
+    parse_binary(filename=EntryPath, accessor=Accessor, profile=CacheProfile,
+                 struct='Entry', offset=String.Offset - 96) AS Entry
+   FROM yara(files=EntryPath, accessor=Accessor, number=MaxCandidates,
+    rules='rule askfred_thread { strings: $a = "1/0/https://fred.fireflies.ai/threads/" ascii condition: $a }')
+  })
+  LET Located <= SELECT EntryPath, CacheDir, UserProfile, EntryOffset,
+   Entry.Key AS CacheKey, Entry.State AS EntryState,
+   Entry.DataSize1 AS CompressedSize,
+   Entry.DataAddr1.BlockNumber AS BlockNumber,
+   Entry.DataAddr1.FileSelector AS FileSelector,
+   Entry.DataAddr1.Flags AS AddressFlags,
+   format(format='%s/data_%d', args=[CacheDir, Entry.DataAddr1.FileSelector]) AS SourcePath,
+   8192 + Entry.DataAddr1.BlockNumber * 1024 AS SourceOffset
+   FROM Candidates
+   WHERE Entry.KeyLength > 0 AND Entry.KeyLength <= 1024
+    AND Entry.Key =~ '^1/0/https://fred[.]fireflies[.]ai/threads/'
+  LET Bodies <= SELECT *,
+   if(condition=EntryState != 0, then='InactiveEntry',
+    else=if(condition=CompressedSize <= 0 OR CompressedSize > MaxCompressedBytes,
+     then='InvalidBodySize',
+     else=if(condition=AddressFlags < 176 OR AddressFlags > 179,
+      then='UnsupportedCacheAddress', else='Candidate'))) AS LocateStatus,
+   if(condition=EntryState = 0 AND CompressedSize > 0
+      AND CompressedSize <= MaxCompressedBytes
+      AND AddressFlags >= 176 AND AddressFlags <= 179,
+    then=gunzip(string=read_file(filename=SourcePath, accessor=Accessor,
+          offset=SourceOffset, length=CompressedSize),
+          max_bytes=MaxUncompressedBytes)) AS JsonBody
+   FROM Located
+  LET Documents <= SELECT *, parse_json(data=JsonBody) AS Doc FROM Bodies
+  LET Exchanges <= SELECT * FROM foreach(
+   row={ SELECT * FROM Documents WHERE LocateStatus = 'Candidate' AND Doc.id AND Doc.messages },
+   query={
+    SELECT EntryPath, UserProfile, CacheKey, SourcePath, SourceOffset,
+     CompressedSize, AddressFlags, Doc, _key AS ExchangeIndex, _value AS Exchange
+    FROM items(item=Doc.messages)
+   })
+  LET Messages <= SELECT * FROM foreach(row=Exchanges, query={
+   SELECT * FROM chain(
+    user={
+     SELECT EntryPath, UserProfile, CacheKey, SourcePath, SourceOffset,
+      CompressedSize, AddressFlags, Doc, ExchangeIndex, Exchange,
+      _key AS PartIndex, _value AS Part, 'query' AS SourceField,
+      'user' AS Role, Exchange.createdAt AS TimestampRaw
+     FROM items(item=Exchange.query) WHERE _value.type = 'text'
+    },
+    assistant={
+     SELECT EntryPath, UserProfile, CacheKey, SourcePath, SourceOffset,
+      CompressedSize, AddressFlags, Doc, ExchangeIndex, Exchange,
+      _key AS PartIndex, _value AS Part, 'answer' AS SourceField,
+      'assistant' AS Role, Exchange.updatedAt AS TimestampRaw
+     FROM items(item=Exchange.answer) WHERE _value.type = 'text'
+    })
+  })
+sources:
+  - name: Status
+    query: |
+      SELECT * FROM if(condition=len(list=EntryFiles), then={
+       SELECT EntryPath, UserProfile, CacheKey, EntryOffset, SourcePath,
+        SourceOffset, CompressedSize, AddressFlags,
+        if(condition=LocateStatus != 'Candidate', then=LocateStatus,
+         else=if(condition=NOT JsonBody, then='GzipDecodeFailed',
+          else=if(condition=NOT Doc.id OR NOT Doc.messages,
+           then='UnsupportedJsonSchema', else='Parsed'))) AS Status,
+        Doc.id AS ConversationId, Doc.meetingId AS MeetingId,
+        len(list=Doc.messages) AS ExchangeCount
+       FROM Documents
+      }, else={
+       SELECT RootGlob AS EntryPath, 'NoCacheEntryFileMatched' AS Status FROM scope()
+      })
+  - name: Threads
+    query: |
+      SELECT EntryPath, SourcePath, SourceOffset, UserProfile, CacheKey,
+       Doc.id AS ConversationId, Doc.meetingId AS MeetingId,
+       Doc.title AS Title, Doc.createdAt AS CreatedAtRaw,
+       Doc.updatedAt AS UpdatedAtRaw, len(list=Doc.messages) AS ExchangeCount,
+       CompressedSize, AddressFlags,
+       'ChromiumBlockFileCache/GzipJson/VQL' AS ExtractionMethod
+      FROM Documents
+      WHERE LocateStatus = 'Candidate' AND Doc.id AND Doc.messages
+  - name: Messages
+    query: |
+      SELECT SourcePath, EntryPath AS SourceEntryPath, SourceOffset,
+       UserProfile, CacheKey, Doc.id AS ConversationId,
+       Doc.meetingId AS MeetingId, Doc.title AS ThreadTitle,
+       Exchange.id AS MessageId,
+       'exchange id shared by question and answer' AS MessageIdSemantics,
+       Role, TimestampRaw,
+       'createdAt for user; updatedAt for assistant; not token emission time' AS TimestampSemantics,
+       Part.text AS Content,
+       format(format='messages[%d].%s[%d].text', args=[ExchangeIndex, SourceField, PartIndex]) AS SourceJsonPath,
+       SourceField, Exchange.model AS Model, Exchange.status AS Status,
+       'AskFredMessage' AS RecordType,
+       'ChromiumBlockFileCache/GzipJson/VQL' AS ExtractionMethod
+      FROM Messages

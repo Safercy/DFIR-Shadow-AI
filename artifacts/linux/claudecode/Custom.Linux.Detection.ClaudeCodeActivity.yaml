@@ -1,0 +1,35 @@
+name: Custom.Linux.Detection.ClaudeCodeActivity
+type: CLIENT
+description: Detects live Claude Code processes and recent session files on Linux. Command lines are evidence and may contain prompt text or secrets.
+precondition: SELECT OS FROM info() WHERE OS = 'linux'
+parameters:
+  - name: PasswordFile
+    default: /etc/passwd
+    description: passwd file used for user and home enumeration; override for mounted evidence or fixtures.
+  - name: RecentSessionHours
+    type: int
+    default: 168
+  - name: UserRegex
+    default: .
+    type: regex
+resources:
+  timeout: 120
+sources:
+  - name: Processes
+    query: |
+      SELECT Pid, Ppid, Name, Username, CommandLine,
+       CommandLine =~ '(?i)(--dangerously-skip-permissions|bypassPermissions)' AS PermissionBypass,
+       CommandLine =~ '(^| )(-p|--print)( |$)' AS HeadlessPrint
+      FROM pslist()
+      WHERE Name =~ '(?i)(^|/)claude$' OR CommandLine =~ '(?i)(^|[ /])claude( |$)'
+  - name: RecentSessions
+    query: |
+      SELECT * FROM foreach(row={
+       SELECT User, Homedir FROM Artifact.Linux.Sys.Users(PasswordFile=PasswordFile)
+       WHERE User =~ UserRegex AND Homedir
+      }, query={
+       SELECT User, OSPath AS SourcePath, Size, Mtime, Ctime, Btime,
+        (now() - Mtime) / 3600 AS AgeHours
+       FROM glob(globs=Homedir + '/.claude/projects/**/*.jsonl')
+       WHERE NOT IsDir AND Mtime > now() - RecentSessionHours * 3600
+      })

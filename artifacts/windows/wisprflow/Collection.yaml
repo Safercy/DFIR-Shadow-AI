@@ -1,0 +1,44 @@
+name: Custom.Windows.Applications.WisprFlow.Collection
+type: CLIENT
+description: |
+  Read-only acquisition of Wispr Flow high-value files with NTFS accessor.
+  A live acquisition is not an atomic snapshot; DB, WAL and SHM are collected together.
+parameters:
+  - name: ProfileGlob
+    default: C:/Users/*
+  - name: Accessor
+    default: ntfs
+  - name: IncludeCaches
+    type: bool
+    default: false
+precondition: |
+  SELECT OS FROM info() WHERE OS = 'windows'
+sources:
+  - name: Files
+    query: |
+      LET Roots = SELECT OSPath AS UserProfile FROM glob(globs=ProfileGlob, accessor=Accessor) WHERE IsDir
+      LET Candidates = SELECT * FROM foreach(row=Roots, query={
+        SELECT UserProfile, OSPath, Size, Mtime, Ctime, Btime, Atime
+        FROM glob(globs=[
+          UserProfile + '/AppData/Roaming/Wispr Flow/flow.sqlite*',
+          UserProfile + '/AppData/Roaming/Wispr Flow/logs/**',
+          UserProfile + '/AppData/Roaming/Wispr Flow/Logs/**',
+          UserProfile + '/AppData/Roaming/Wispr Flow/session.json',
+          UserProfile + '/AppData/Roaming/Wispr Flow/Preferences',
+          UserProfile + '/AppData/Roaming/Wispr Flow/Local State',
+          UserProfile + '/AppData/Roaming/Wispr Flow/Local Storage/leveldb/**',
+          UserProfile + '/AppData/Roaming/Wispr Flow/Session Storage/**',
+          UserProfile + '/AppData/Roaming/Wispr Flow/Network/Cookies*'], accessor=Accessor)
+        WHERE NOT IsDir
+      })
+      SELECT UserProfile, OSPath, Size, Mtime, Ctime, Btime, Atime,
+        hash(path=OSPath, accessor=Accessor).SHA256 AS SourceSHA256,
+        upload(file=OSPath, accessor=Accessor) AS Upload
+      FROM Candidates
+  - name: CacheInventory
+    query: |
+      SELECT * FROM if(condition=IncludeCaches, then={
+        SELECT OSPath, Size, Mtime, Ctime, Btime, Atime
+        FROM glob(globs='C:/Users/*/AppData/Roaming/Wispr Flow/{Cache,Code Cache,GPUCache}/**', accessor=Accessor)
+        WHERE NOT IsDir
+      })

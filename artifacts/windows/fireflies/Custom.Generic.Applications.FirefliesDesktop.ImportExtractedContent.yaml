@@ -1,0 +1,12 @@
+name: Custom.Generic.Applications.FirefliesDesktop.ImportExtractedContent
+type: CLIENT
+description: Import normalized JSONL produced by the supplied offline Fireflies parser. Run on the analysis host with local decoded outputs. Does not independently parse Chromium cache or access an account. SourcePath, offsets, JSON paths and message-id semantics are preserved from the offline parser.
+parameters:
+  - name: InputGlob
+    default: ""
+    description: Path/glob of askfred.jsonl or normalized Fireflies content JSONL on analysis host.
+resources:
+  timeout: 60
+sources:
+  - name: Messages
+    query: SELECT * FROM foreach(row={SELECT OSPath FROM glob(globs=InputGlob)},query={SELECT * FROM parse_jsonl(filename=OSPath)})

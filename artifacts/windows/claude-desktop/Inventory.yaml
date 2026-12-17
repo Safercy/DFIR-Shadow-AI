@@ -1,0 +1,33 @@
+name: Custom.Windows.Applications.ClaudeDesktop.Inventory
+type: CLIENT
+description: Read-only Claude Desktop inventory and structured metadata extraction.
+parameters:
+  - name: ProfileGlob
+    default: C:/Users/*
+  - name: Accessor
+    default: auto
+precondition: SELECT OS FROM info() WHERE OS='windows'
+export: |
+  LET Profiles=SELECT OSPath AS UserProfile FROM glob(globs=ProfileGlob,accessor=Accessor) WHERE IsDir
+  LET Roots=SELECT * FROM foreach(row=Profiles,query={SELECT UserProfile,OSPath AS Root FROM glob(globs=[UserProfile+'/AppData/Roaming/Claude',UserProfile+'/AppData/Local/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude'],accessor=Accessor) WHERE IsDir})
+sources:
+  - name: Presence
+    query: |
+      SELECT * FROM chain(a={SELECT 'DataRoot' AS Kind,UserProfile,Root AS Path FROM Roots},b={SELECT 'Install' AS Kind,NULL AS UserProfile,OSPath AS Path,Size,Mtime,Ctime,Btime FROM glob(globs=['C:/Users/*/AppData/Local/AnthropicClaude/**','C:/Program Files/WindowsApps/Claude_*/*'],accessor=Accessor) WHERE NOT IsDir AND OSPath=~'(?i)(Claude[.]exe|RELEASES|SquirrelSetup[.]log)$'})
+  - name: Processes
+    query: SELECT Pid,Ppid,Name,Exe,CommandLine,Username,CreateTime FROM pslist() WHERE Name=~'(?i)^claude|cowork' OR Exe=~'(?i)anthropicclaude|windowsapps[\\/]claude_'
+  - name: Files
+    query: SELECT * FROM foreach(row=Roots,query={SELECT UserProfile,Root,OSPath,IsDir,Size,Mtime,Ctime,Btime,Atime FROM glob(globs=Root+'/**',accessor=Accessor)})
+  - name: AgentFiles
+    query: SELECT * FROM foreach(row=Roots,query={SELECT UserProfile,OSPath,Size,Mtime,Ctime,Btime FROM glob(globs=[Root+'/local-agent-mode-sessions/**',Root+'/claude-code-sessions/**',Root+'/cowork_plugins/**',Root+'/**/memory/**'],accessor=Accessor) WHERE NOT IsDir})
+  - name: Logs
+    query: SELECT * FROM foreach(row=Roots,query={SELECT UserProfile,OSPath,Size,Mtime,Ctime,Btime FROM glob(globs=[Root+'/logs/**',Root+'/Logs/**'],accessor=Accessor) WHERE NOT IsDir})
+  - name: Cookies
+    query: |
+      SELECT * FROM foreach(row=Roots,query={SELECT Root+'/Network/Cookies' AS SourcePath,* FROM sqlite(file=Root+'/Network/Cookies',accessor=Accessor,query="SELECT host_key,name,path,creation_utc,expires_utc,last_access_utc,is_secure,is_httponly,length(encrypted_value) AS EncryptedBytes,hex(substr(encrypted_value,1,3)) AS EncryptionPrefix FROM cookies WHERE host_key LIKE '%claude%' OR name IN ('sessionKey','lastActiveOrg')")})
+  - name: LevelDB
+    query: SELECT * FROM foreach(row=Roots,query={SELECT Root,* FROM leveldb(file=Root+'/Local Storage/leveldb',accessor=Accessor)})
+  - name: Registry
+    query: SELECT OSPath,Name,Data,Mtime FROM glob(globs=['HKEY_USERS/*/Software/Classes/claude/**','HKEY_USERS/*/Software/Microsoft/Windows/CurrentVersion/Uninstall/**','HKEY_USERS/*/Software/Microsoft/Windows/CurrentVersion/Run/**'],accessor='registry') WHERE OSPath=~'(?i)claude' OR serialize(item=Data)=~'(?i)claude'
+  - name: UserAssist
+    query: SELECT * FROM Artifact.Windows.Registry.UserAssist() WHERE Name=~'(?i)claude' OR FullPath=~'(?i)claude'

@@ -1,0 +1,71 @@
+name: Custom.Windows.Applications.WisprFlow.Extraction
+type: CLIENT
+description: |
+  Read-only structured extraction of Wispr Flow SQLite content. Full text is kept.
+  Keystrokes means persisted edit/correction evidence; this does not claim a raw
+  system-wide keylogger stream. Audio and screenshot BLOBs are represented by size.
+parameters:
+  - name: DatabaseGlob
+    default: C:/Users/*/AppData/Roaming/Wispr Flow/flow.sqlite
+  - name: Accessor
+    default: auto
+precondition: |
+  SELECT OS FROM info() WHERE OS = 'windows'
+export: |
+  LET DBs = SELECT OSPath AS DBPath, Size FROM glob(globs=DatabaseGlob, accessor=Accessor) WHERE NOT IsDir
+  LET Q(SQL) = SELECT * FROM foreach(row=DBs, query={ SELECT DBPath AS SourcePath, * FROM sqlite(file=DBPath, accessor=Accessor, query=SQL) })
+sources:
+  - name: TimestampDiagnostics
+    query: |
+      SELECT * FROM Q(SQL="SELECT transcriptEntityId,typeof(timestamp) AS StorageType,quote(timestamp) AS TimestampQuoted,hex(timestamp) AS TimestampHex,printf('%s',timestamp) AS TimestampString FROM History ORDER BY rowid")
+  - name: Coverage
+    query: |
+      SELECT * FROM Q(SQL="SELECT 'History' AS tableName,count(*) AS rowCount FROM History UNION ALL SELECT 'Polish',count(*) FROM Polish UNION ALL SELECT 'InstructHistory',count(*) FROM InstructHistory UNION ALL SELECT 'FlowLensHistory',count(*) FROM FlowLensHistory UNION ALL SELECT 'Notes',count(*) FROM Notes UNION ALL SELECT 'NoteVersions',count(*) FROM NoteVersions UNION ALL SELECT 'Meetings',count(*) FROM Meetings UNION ALL SELECT 'MeetingVersions',count(*) FROM MeetingVersions UNION ALL SELECT 'NotetakerChats',count(*) FROM NotetakerChats UNION ALL SELECT 'NotetakerChatMessages',count(*) FROM NotetakerChatMessages UNION ALL SELECT 'TranscriptCorrections',count(*) FROM TranscriptCorrections UNION ALL SELECT 'Dictionary',count(*) FROM Dictionary UNION ALL SELECT 'UserContext',count(*) FROM UserContext UNION ALL SELECT 'UserVoicePreferences',count(*) FROM UserVoicePreferences UNION ALL SELECT 'Links',count(*) FROM Links UNION ALL SELECT 'CalendarEvents',count(*) FROM CalendarEvents")
+  - name: Transcripts
+    query: |
+      SELECT * FROM Q(SQL="SELECT transcriptEntityId AS MessageId,conversationId AS ConversationId,printf('%s',timestamp) AS TimestampRaw,app,url,status,language,detectedLanguage,transcriptOrigin,platform,transcriptCommand,asrText,formattedText,editedText,editedTextUnbounded,serverFinalizedText,pastedText,defaultAsrText,fallbackAsrText,defaultFormattedText,fallbackFormattedText,desiredAsr,desiredFormatted,textboxContents,axText,axHTML,additionalContext,userEditMetaData,toneMatchedText,toneMatchPairs,personalizationStyleSettings,contentObservationEndReason,contentObservationEndLastKeystroke,editDistanceToDictated,numWordsCorrected,numDictionaryReplacements,duration,speechDuration,numWords,appVersion,micDevice,needsUploading,isArchived,length(audio) AS AudioBytes,length(builtInAudio) AS BuiltInAudioBytes,length(screenshot) AS ScreenshotBytes,length(opusChunks) AS OpusChunksBytes FROM History ORDER BY timestamp")
+  - name: Polish
+    query: |
+      SELECT * FROM Q(SQL="SELECT * FROM Polish ORDER BY createdAt")
+  - name: InstructHistory
+    query: |
+      SELECT * FROM Q(SQL="SELECT * FROM InstructHistory ORDER BY createdAt")
+  - name: FlowLensMessages
+    query: |
+      SELECT * FROM Q(SQL="SELECT * FROM FlowLensHistory ORDER BY conversationId,messageNumber,createdAt")
+  - name: Notes
+    query: |
+      SELECT * FROM Q(SQL="SELECT * FROM Notes ORDER BY createdAt")
+  - name: NoteVersions
+    query: |
+      SELECT * FROM Q(SQL="SELECT * FROM NoteVersions ORDER BY createdAt")
+  - name: Meetings
+    query: |
+      SELECT * FROM Q(SQL="SELECT * FROM Meetings ORDER BY createdAt")
+  - name: MeetingVersions
+    query: |
+      SELECT * FROM Q(SQL="SELECT * FROM MeetingVersions ORDER BY createdAt")
+  - name: NotetakerChats
+    query: |
+      SELECT * FROM Q(SQL="SELECT * FROM NotetakerChats ORDER BY createdAt")
+  - name: NotetakerChatMessages
+    query: |
+      SELECT * FROM Q(SQL="SELECT * FROM NotetakerChatMessages ORDER BY chatId,localOrder,createdAt")
+  - name: TranscriptCorrections
+    query: |
+      SELECT * FROM Q(SQL="SELECT * FROM TranscriptCorrections ORDER BY createdAt")
+  - name: Dictionary
+    query: |
+      SELECT * FROM Q(SQL="SELECT * FROM Dictionary ORDER BY createdAt")
+  - name: UserContext
+    query: |
+      SELECT * FROM Q(SQL="SELECT * FROM UserContext")
+  - name: UserVoicePreferences
+    query: |
+      SELECT * FROM Q(SQL="SELECT * FROM UserVoicePreferences ORDER BY createdAt")
+  - name: Links
+    query: |
+      SELECT * FROM Q(SQL="SELECT * FROM Links ORDER BY firstCopiedAt")
+  - name: CalendarEvents
+    query: |
+      SELECT * FROM Q(SQL="SELECT * FROM CalendarEvents ORDER BY startAtUtc")

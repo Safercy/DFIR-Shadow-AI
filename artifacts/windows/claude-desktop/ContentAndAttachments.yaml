@@ -1,0 +1,160 @@
+name: Custom.Windows.Applications.ClaudeDesktop.ContentAndAttachments
+type: CLIENT
+description: |-
+  VQL-only recovery of Claude conversation/cache indicators, directly readable
+  JSON message fragments and attachments. Chromium Cache_Data has no native
+  parser in Velociraptor 0.77.2: CacheMessages and CacheAttachments are carving
+  results, not guaranteed complete records. Agent JSONL and direct upload files
+  retain stronger structure and provenance. Read-only; no authentication or
+  network API calls.
+parameters:
+  - name: ProfileGlob
+    default: C:/Users/*
+  - name: Accessor
+    default: ntfs
+  - name: MaxCacheFileBytes
+    default: "134217728"
+    type: int
+  - name: MaxRecordBytes
+    default: "16777216"
+    type: int
+  - name: UploadDirectAttachments
+    default: Y
+    type: bool
+precondition: SELECT OS FROM info() WHERE OS = 'windows'
+export: |
+  LET Profiles = SELECT OSPath AS UserProfile
+    FROM glob(globs=ProfileGlob, accessor=Accessor) WHERE IsDir
+  LET Roots = SELECT * FROM foreach(row=Profiles, query={
+    SELECT UserProfile, OSPath AS Root FROM glob(globs=[
+      UserProfile + '/AppData/Roaming/Claude',
+      UserProfile + '/AppData/Local/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude'
+    ], accessor=Accessor) WHERE IsDir })
+  LET CacheFiles = SELECT * FROM foreach(row=Roots, query={
+    SELECT UserProfile, OSPath AS SourcePath, Size, Mtime, Ctime, Btime
+    FROM glob(globs=[Root + '/Cache/Cache_Data/*',
+                     Root + '/Service Worker/CacheStorage/**/*'], accessor=Accessor)
+    WHERE NOT IsDir })
+  LET SessionJSONL = SELECT * FROM foreach(row=Roots, query={
+    SELECT UserProfile, OSPath AS SourcePath, Size, Mtime
+    FROM glob(globs=[Root + '/local-agent-mode-sessions/**/*.jsonl',
+                     Root + '/claude-code-sessions/**/*.jsonl',
+                     UserProfile + '/.claude/projects/**/*.jsonl'], accessor=Accessor)
+    WHERE NOT IsDir })
+sources:
+  - name: Coverage
+    query: |
+      SELECT * FROM chain(
+        a={ SELECT 'CacheContainer' AS Kind, UserProfile, SourcePath, Size,
+              if(condition=Size > MaxCacheFileBytes,
+                 then='SKIPPED_SIZE_LIMIT', else='VQL_CARVE_ATTEMPTED') AS Status
+            FROM CacheFiles },
+        b={ SELECT 'AgentSessionJSONL' AS Kind, UserProfile, SourcePath, Size,
+              if(condition=Size > MaxRecordBytes,
+                 then='SKIPPED_SIZE_LIMIT', else='JSONL_PARSE_ATTEMPTED') AS Status
+            FROM SessionJSONL })
+
+  - name: CacheEndpoints
+    description: API URLs carved from Chromium cache metadata with UUID correlation.
+    query: |
+      SELECT * FROM foreach(row={SELECT * FROM CacheFiles
+          WHERE Size <= MaxCacheFileBytes}, query={
+        SELECT SourcePath, UserProfile, OrganizationUuid, ConversationId,
+          ProjectId, Endpoint, 'Cache_Data/URL-carving' AS ExtractionMethod
+        FROM parse_records_with_regex(
+          file=SourcePath, accessor=Accessor, buffer_size=MaxCacheFileBytes,
+          regex=[
+            '(?P<Endpoint>https://claude[.]ai/api/organizations/(?P<OrganizationUuid>[0-9a-f-]{36})/chat_conversations/(?P<ConversationId>[0-9a-f-]{36})[^\\x00-\\x20]{0,512})',
+            '(?P<Endpoint>https://claude[.]ai/api/organizations/(?P<OrganizationUuid>[0-9a-f-]{36})/projects/(?P<ProjectId>[0-9a-f-]{36})[^\\x00-\\x20]{0,512})'
+          ]) })
+
+  - name: CacheMessages
+    description: |-
+      Messages carved only from uncompressed/plain JSON cache bodies. Empty
+      results do not exclude compressed cached transcripts.
+    query: |
+      SELECT * FROM foreach(row={SELECT * FROM CacheFiles
+          WHERE Size <= MaxCacheFileBytes}, query={
+        SELECT SourcePath, UserProfile, ConversationId, MessageId,
+          Sender AS Role, TimestampRaw, Text AS Content,
+          'Cache_Data/plain-JSON-regex-carving' AS ExtractionMethod
+        FROM parse_records_with_regex(
+          file=SourcePath, accessor=Accessor, buffer_size=MaxCacheFileBytes,
+          regex=[
+            '"uuid":"(?P<MessageId>[0-9a-f-]{36})".{0,4096}?"sender":"(?P<Sender>human|assistant)".{0,4096}?"text":"(?P<Text>[^"\\r\\n]{1,8192})"',
+            '"created_at":"(?P<TimestampRaw>[^"]+)".{0,4096}?"sender":"(?P<Sender>human|assistant)".{0,4096}?"text":"(?P<Text>[^"\\r\\n]{1,8192})".{0,4096}?"uuid":"(?P<MessageId>[0-9a-f-]{36})"'
+          ]) })
+
+  - name: CacheAttachments
+    description: Attachment/file metadata and URLs carved from plain cache JSON.
+    query: |
+      SELECT * FROM foreach(row={SELECT * FROM CacheFiles
+          WHERE Size <= MaxCacheFileBytes}, query={
+        SELECT SourcePath, UserProfile, ConversationId, MessageId,
+          FileUuid, FileName, MimeType, URL, AssetKind,
+          'Cache_Data/attachment-regex-carving' AS ExtractionMethod
+        FROM parse_records_with_regex(
+          file=SourcePath, accessor=Accessor, buffer_size=MaxCacheFileBytes,
+          regex=[
+            '"(?P<AssetKind>preview_url|thumbnail_url|download_url)":"(?P<URL>https?[^"\\r\\n]+)"',
+            '"(?:file_name|filename|name)":"(?P<FileName>[^"\\r\\n]{1,1024})".{0,2048}?"(?:mime_type|file_type)":"(?P<MimeType>[^"\\r\\n]{1,256})"',
+            '"(?:file_uuid|uuid)":"(?P<FileUuid>[0-9a-f-]{36})".{0,2048}?"(?:file_name|filename|name)":"(?P<FileName>[^"\\r\\n]{1,1024})"',
+            '"(?P<AssetKind>document_asset|thumbnail_asset)"'
+          ]) })
+
+  - name: AgentMessages
+    description: Source-native Claude Desktop/Claude Code JSONL records.
+    query: |
+      SELECT * FROM foreach(row={SELECT * FROM SessionJSONL
+          WHERE Size <= MaxRecordBytes}, query={
+        SELECT SourcePath, UserProfile, Mtime AS FileMtime,
+          uuid AS MessageId, sessionId AS ConversationId,
+          message.role AS Role, timestamp AS TimestampRaw,
+          message.content AS Content, type AS RecordType,
+          'AgentSession/JSONL' AS ExtractionMethod, *
+        FROM parse_jsonl(filename=SourcePath, accessor=Accessor) })
+
+  - name: AgentAttachmentRecords
+    description: JSONL rows containing attachment, file, image or document fields.
+    query: |
+      SELECT * FROM foreach(row={SELECT * FROM SessionJSONL
+          WHERE Size <= MaxRecordBytes}, query={
+        SELECT SourcePath, UserProfile, Mtime AS FileMtime,
+          'AgentSession/JSONL-attachment-record' AS ExtractionMethod, *
+        FROM parse_jsonl(filename=SourcePath, accessor=Accessor)
+        WHERE serialize(item=scope()) =~ '(?i)attachment|files_v2|document_asset|thumbnail_asset|preview_url|thumbnail_url|mime_type' })
+
+  - name: DirectAttachments
+    description: Files staged by Claude Desktop sessions, with optional acquisition.
+    query: |
+      SELECT UserProfile, OSPath AS SourcePath, Size, Mtime, Ctime, Btime,
+        hash(path=OSPath, accessor=Accessor).SHA256 AS SHA256,
+        if(condition=UploadDirectAttachments,
+           then=upload(file=OSPath, accessor=Accessor)) AS Upload,
+        'AgentSession/direct-file' AS ExtractionMethod
+      FROM foreach(row=Roots, query={
+        SELECT UserProfile, OSPath, Size, Mtime, Ctime, Btime
+        FROM glob(globs=[Root + '/local-agent-mode-sessions/**/uploads/**/*',
+                         Root + '/local-agent-mode-sessions/**/outputs/**/*',
+                         Root + '/claude-code-sessions/**/uploads/**/*'], accessor=Accessor)
+        WHERE NOT IsDir })
+
+  - name: IndexedDBAttachmentResidue
+    description: Unstructured attachment indicators in IndexedDB LevelDB/blob files.
+    query: |
+      SELECT * FROM foreach(row=Roots, query={
+        SELECT * FROM foreach(row={
+          SELECT UserProfile, OSPath AS SourcePath, Size
+          FROM glob(globs=[Root + '/IndexedDB/*.indexeddb.leveldb/*',
+                           Root + '/IndexedDB/*.indexeddb.blob/**/*'], accessor=Accessor)
+          WHERE NOT IsDir AND Size <= MaxCacheFileBytes }, query={
+            SELECT SourcePath, UserProfile, FileName, MimeType, URL, Indicator,
+              'IndexedDB/attachment-regex-carving' AS ExtractionMethod
+            FROM parse_records_with_regex(
+              file=SourcePath, accessor=Accessor, buffer_size=MaxCacheFileBytes,
+              regex=[
+                '(?P<Indicator>files_v2|attachments|document_asset|thumbnail_asset|preview_url|thumbnail_url)',
+                '"(?:file_name|filename|name)".{0,8}"(?P<FileName>[^"\\r\\n]{1,1024})"',
+                '"(?:mime_type|file_type)".{0,8}"(?P<MimeType>[^"\\r\\n]{1,256})"',
+                '(?P<URL>https?://[^\\x00-\\x20"<>]{8,4096})'
+              ]) }) })

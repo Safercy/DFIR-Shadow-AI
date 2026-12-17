@@ -1,0 +1,48 @@
+name: Custom.Linux.Applications.ClaudeCode.Presence
+type: CLIENT
+description: Detects Claude Code profiles and installations on Linux. Credential files are stat'ed only; their contents are never read.
+precondition: SELECT OS FROM info() WHERE OS = 'linux'
+parameters:
+  - name: PasswordFile
+    default: /etc/passwd
+    description: passwd file used for user and home enumeration; override for mounted evidence or fixtures.
+  - name: UserRegex
+    default: .
+    type: regex
+  - name: Accessor
+    default: file
+resources:
+  timeout: 120
+export: |-
+  LET Users <= SELECT User, Uid, Gid, Homedir, Shell
+   FROM Artifact.Linux.Sys.Users(PasswordFile=PasswordFile)
+   WHERE User =~ UserRegex AND Homedir
+  LET ProfilePaths <= SELECT * FROM foreach(row=Users, query={
+   SELECT User, Uid, Gid, Homedir, OSPath, Name, IsDir, Size,
+    Mode.String AS Mode, Mtime, Ctime, Btime
+   FROM glob(accessor=Accessor, globs=[Homedir + '/.claude', Homedir + '/.claude.json', Homedir + '/.claude/.credentials.json'])
+  })
+  LET InstallPaths <= SELECT * FROM foreach(row=Users, query={
+   SELECT User, Homedir, OSPath, Name, IsDir, Size, Mode.String AS Mode,
+    Mtime, Ctime, Btime
+   FROM glob(accessor=Accessor, globs=[Homedir + '/.local/bin/claude', Homedir + '/.local/share/claude/versions/*'])
+  })
+sources:
+  - name: Users
+    query: SELECT User, Uid, Gid, Homedir, Shell FROM Users
+  - name: Profiles
+    query: |
+      SELECT User, Uid, Gid, Homedir, OSPath, Name, IsDir, Size, Mode,
+       Mtime, Ctime, Btime,
+       if(condition=Name = '.credentials.json', then=Mode != '-rw-------') AS CredentialPermissionDrift
+      FROM ProfilePaths
+  - name: Installations
+    query: SELECT User, Homedir, OSPath, Name, IsDir, Size, Mode, Mtime, Ctime, Btime FROM InstallPaths
+  - name: Status
+    query: |
+      SELECT User, Homedir,
+       if(condition=stat(filename=Homedir + '/.claude', accessor=Accessor)
+          OR stat(filename=Homedir + '/.claude.json', accessor=Accessor)
+          OR stat(filename=Homedir + '/.local/bin/claude', accessor=Accessor),
+        then='ClaudeCodeTraceFound', else='NoClaudeCodeTraceFound') AS Status
+      FROM Users

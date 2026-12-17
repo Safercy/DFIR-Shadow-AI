@@ -1,0 +1,239 @@
+name: Custom.Windows.Applications.ClaudeDesktop.PromptExtraction
+type: CLIENT
+description: |-
+  VQL-only extraction of Claude Desktop conversation metadata, draft residue,
+  projects, account/offer, model, rollout signals and versions.
+
+  Local Storage JSON and JSON/JSONL sessions are parsed structurally. Chromium
+  IndexedDB values use Blink/V8 serialization, unsupported natively by
+  Velociraptor 0.77.2; IndexedDBResidue is therefore carving evidence and must
+  not be represented as a complete transcript. Read-only; does not decrypt
+  cookies and never launches or logs out Claude.
+parameters:
+  - name: ProfileGlob
+    default: C:/Users/*
+  - name: Accessor
+    default: ntfs
+    description: ntfs is recommended for live locked LevelDB files.
+  - name: MaxStructuredFileBytes
+    default: "16777216"
+    type: int
+  - name: MaxCarveFileBytes
+    default: "67108864"
+    type: int
+precondition: SELECT OS FROM info() WHERE OS = 'windows'
+export: |
+  LET Profiles = SELECT OSPath AS UserProfile
+    FROM glob(globs=ProfileGlob, accessor=Accessor) WHERE IsDir
+  LET Roots = SELECT * FROM foreach(row=Profiles, query={
+    SELECT UserProfile, OSPath AS Root
+    FROM glob(globs=[
+      UserProfile + '/AppData/Roaming/Claude',
+      UserProfile + '/AppData/Local/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude'
+    ], accessor=Accessor) WHERE IsDir })
+  LET LS = SELECT * FROM foreach(row=Roots, query={
+    SELECT UserProfile, Root, Root + '/Local Storage/leveldb' AS SourcePath,
+      Key, Value, regex_replace(source=Value, re='(?s)^.', replace='') AS Data
+    FROM leveldb(file=Root + '/Local Storage/leveldb', accessor=Accessor) })
+  LET Configs = SELECT UserProfile, Root, OSPath AS SourcePath, Size,
+      parse_json(data=read_file(filename=OSPath, accessor=Accessor,
+                                length=MaxStructuredFileBytes)) AS J
+    FROM foreach(row=Roots, query={
+      SELECT UserProfile, Root, OSPath, Size
+      FROM glob(globs=Root + '/{config.json,claude_desktop_config.json}',
+                accessor=Accessor) WHERE NOT IsDir AND Size <= MaxStructuredFileBytes })
+  LET Telemetry = SELECT * FROM foreach(row={
+    SELECT UserProfile, SourcePath, Data FROM LS
+    WHERE Key =~ 'antalytics_queue_v1$' }, query={
+      SELECT UserProfile, SourcePath, *
+      FROM parse_json_array(data=Data) })
+  LET IDBFiles = SELECT * FROM foreach(row=Roots, query={
+    SELECT UserProfile, OSPath AS SourcePath, Size, Mtime, Ctime, Btime
+    FROM glob(globs=Root + '/IndexedDB/https_claude.ai_0.indexeddb.leveldb/*',
+              accessor=Accessor)
+    WHERE NOT IsDir AND OSPath =~ '(?i)[.](log|ldb)$' })
+sources:
+  - name: Coverage
+    query: |
+      SELECT * FROM chain(
+        a={ SELECT 'ClaudeDataRoot' AS Kind, UserProfile, Root AS SourcePath,
+              NULL AS Size, 'FOUND' AS Status FROM Roots },
+        b={ SELECT 'IndexedDBFile' AS Kind, UserProfile, SourcePath, Size,
+              if(condition=Size > MaxCarveFileBytes,
+                 then='SKIPPED_SIZE_LIMIT', else='CARVE_ATTEMPTED') AS Status
+            FROM IDBFiles },
+        c={ SELECT 'ConfigFile' AS Kind, UserProfile, SourcePath, Size,
+              if(condition=J, then='JSON_PARSED', else='MALFORMED_OR_EMPTY') AS Status
+            FROM Configs })
+
+  - name: Conversations
+    description: Conversation UUIDs and last-visit timestamps from the application revisit ledger.
+    query: |
+      SELECT * FROM foreach(row={
+        SELECT UserProfile, SourcePath, parse_json(data=Data) AS J
+        FROM LS WHERE Key =~ 'conversation-revisits-device$' }, query={
+          SELECT SourcePath, UserProfile, _value[0] AS ConversationId,
+            NULL AS MessageId, NULL AS Role,
+            _value[1] AS TimestampRaw,
+            timestamp(epoch=_value[1] / 1000) AS Timestamp,
+            NULL AS Content, J.owner AS AccountUuid,
+            'LocalStorage/conversation-revisits-device' AS ExtractionMethod
+          FROM foreach(row=J.entries) })
+
+  - name: ConversationEvents
+    description: Telemetry events carrying a conversation UUID; event evidence, not message content.
+    query: |
+      SELECT SourcePath, UserProfile,
+        properties.conversation_uuid AS ConversationId,
+        eventId AS MessageId, 'event' AS Role,
+        eventTimestamp AS TimestampRaw,
+        timestamp(string=eventTimestamp) AS Timestamp,
+        eventName AS Content,
+        accountUuid AS AccountUuid,
+        organizationUuid AS OrganizationUuid,
+        'LocalStorage/antalytics_queue_v1' AS ExtractionMethod
+      FROM Telemetry WHERE properties.conversation_uuid
+
+  - name: IndexedDBResidue
+    description: |-
+      VQL byte carving of IndexedDB keys, UUIDs and printable draft fragments.
+      Role, message boundaries and completeness are not established.
+    query: |
+      SELECT * FROM foreach(row={ SELECT * FROM IDBFiles
+          WHERE Size <= MaxCarveFileBytes }, query={
+        SELECT SourcePath, UserProfile,
+          ConversationId, ProjectId, NULL AS MessageId, NULL AS Role,
+          NULL AS TimestampRaw, NULL AS Timestamp, Content,
+          Indicator, 'IndexedDB/regex-carving-unstructured' AS ExtractionMethod
+        FROM parse_records_with_regex(
+          file=SourcePath, accessor=Accessor, buffer_size=MaxCarveFileBytes,
+          regex=[
+            '(?P<Indicator>conversations_v2|store:chat-draft)[^\\r\\n]{0,160}?(?P<ConversationId>[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})',
+            '(?P<Indicator>project|epitaxy)[^\\r\\n]{0,160}?(?P<ProjectId>[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})',
+            '(?P<Indicator>text).{0,8}(?P<Content>[ -~]{4,500})'
+          ]) })
+
+  - name: AgentSessionFiles
+    description: Raw JSON/JSONL session records; fields remain source-native to avoid inventing a schema.
+    query: |
+      SELECT * FROM foreach(row=Roots, query={
+        SELECT UserProfile, OSPath AS SourcePath, Size, Mtime, Ctime, Btime,
+          if(condition=OSPath =~ '(?i)[.]jsonl$',
+             then='JSONL_PARSE_IN_AgentSessionJSONL', else='JSON_PARSE_IN_AgentSessionJSON') AS Status
+        FROM glob(globs=[Root + '/local-agent-mode-sessions/**/*.{json,jsonl}',
+                         Root + '/claude-code-sessions/**/*.{json,jsonl}'],
+                  accessor=Accessor)
+        WHERE NOT IsDir })
+
+  - name: AgentSessionJSON
+    query: |
+      SELECT UserProfile, OSPath AS SourcePath, Mtime AS FileMtime,
+        parse_json(data=read_file(filename=OSPath, accessor=Accessor,
+                                  length=MaxStructuredFileBytes)) AS Record,
+        'AgentSession/JSON' AS ExtractionMethod
+      FROM foreach(row=Roots, query={
+        SELECT UserProfile, OSPath, Size, Mtime
+        FROM glob(globs=[Root + '/local-agent-mode-sessions/**/*.json',
+                         Root + '/claude-code-sessions/**/*.json'], accessor=Accessor)
+        WHERE NOT IsDir AND Size <= MaxStructuredFileBytes })
+
+  - name: AgentSessionJSONL
+    query: |
+      SELECT * FROM foreach(row=Roots, query={
+        SELECT * FROM foreach(row={
+          SELECT UserProfile, OSPath AS SourcePath, Mtime
+          FROM glob(globs=[Root + '/local-agent-mode-sessions/**/*.jsonl',
+                           Root + '/claude-code-sessions/**/*.jsonl'], accessor=Accessor)
+          WHERE NOT IsDir AND Size <= MaxStructuredFileBytes }, query={
+            SELECT SourcePath, UserProfile, Mtime AS FileMtime, *,
+              'AgentSession/JSONL' AS ExtractionMethod
+            FROM parse_jsonl(filename=SourcePath, accessor=Accessor) }) })
+
+  - name: Projects
+    description: Project identifiers/state from Local Storage and telemetry.
+    query: |
+      SELECT * FROM chain(
+        a={ SELECT SourcePath, UserProfile, Key AS SourceKey, Data AS ProjectState,
+              'LocalStorage/project-state' AS ExtractionMethod
+            FROM LS WHERE Key =~ '(?i)(project|epitaxy)' },
+        b={ SELECT SourcePath, UserProfile, properties.project_uuid AS ProjectId,
+              eventTimestamp AS TimestampRaw, eventName AS EventName,
+              'LocalStorage/telemetry-project-event' AS ExtractionMethod
+            FROM Telemetry WHERE properties.project_uuid })
+
+  - name: AccountOffer
+    query: |
+      SELECT * FROM chain(
+        a={ SELECT SourcePath, UserProfile, J.lastKnownAccountUuid AS AccountUuid,
+              J.lastLoginMethod AS LoginMethod, NULL AS OrganizationUuid,
+              NULL AS Offer, NULL AS BillingType,
+              'config.json' AS ExtractionMethod
+            FROM Configs WHERE SourcePath =~ '(?i)[\\/]config[.]json$' },
+        b={ SELECT SourcePath, UserProfile, accountUuid AS AccountUuid,
+              organizationUuid AS OrganizationUuid,
+              properties.org_type AS Offer,
+              properties.billing_type AS BillingType,
+              eventTimestamp AS TimestampRaw, eventName AS EvidenceEvent,
+              'LocalStorage/antalytics_queue_v1' AS ExtractionMethod
+            FROM Telemetry
+            WHERE properties.org_type OR properties.billing_type })
+
+  - name: Model
+    query: |
+      SELECT * FROM chain(
+        a={ SELECT SourcePath, UserProfile, Data AS Model,
+              NULL AS TimestampRaw, 'LocalStorage/default-model' AS ExtractionMethod
+            FROM LS WHERE Key =~ 'default-model$' },
+        b={ SELECT SourcePath, UserProfile, properties.model AS Model,
+              eventTimestamp AS TimestampRaw, eventName AS EvidenceEvent,
+              'LocalStorage/telemetry' AS ExtractionMethod
+            FROM Telemetry WHERE properties.model })
+
+  - name: Versions
+    query: |
+      LET SeenVersions = SELECT SourcePath, UserProfile, parse_json(data=Data) AS V
+        FROM LS WHERE Key =~ 'persisted[.]desktop-version-seen$'
+      LET InstallFiles = SELECT OSPath AS SourcePath, Btime,
+          parse_string_with_regex(string=OSPath,
+            regex='(?i)Claude_(?P<Version>[0-9.]+)_(?P<Architecture>[^_]+)__') AS P
+        FROM glob(globs='C:/Program Files/WindowsApps/Claude_*/*', accessor=Accessor)
+        WHERE NOT IsDir AND OSPath =~ '(?i)Claude[.]exe$'
+      SELECT * FROM chain(
+        a={ SELECT SourcePath, UserProfile,
+              V.version AS Version, V.firstSeenEpochMs AS TimestampRaw,
+              timestamp(epoch=V.firstSeenEpochMs / 1000) AS Timestamp,
+              'LocalStorage/persisted.desktop-version-seen' AS ExtractionMethod
+            FROM SeenVersions },
+        b={ SELECT SourcePath, UserProfile,
+              J.updaterLastSeenVersion AS Version,
+              J.version_first_launch.at AS TimestampRaw,
+              timestamp(epoch=J.version_first_launch.at / 1000) AS Timestamp,
+              'config.json/updaterLastSeenVersion' AS ExtractionMethod
+            FROM Configs WHERE J.updaterLastSeenVersion },
+        staged={ SELECT SourcePath, UserProfile,
+              J.updaterBannerStagedAt.version AS Version,
+              J.updaterBannerStagedAt.stagedAt AS TimestampRaw,
+              timestamp(epoch=J.updaterBannerStagedAt.stagedAt / 1000) AS Timestamp,
+              'config.json/updaterBannerStagedAt' AS ExtractionMethod
+            FROM Configs WHERE J.updaterBannerStagedAt.version },
+        c={ SELECT SourcePath, NULL AS UserProfile,
+              P.Version AS Version, P.Architecture AS Architecture,
+              Btime AS Timestamp, 'MSIX/WindowsApps-path' AS ExtractionMethod
+            FROM InstallFiles })
+
+  - name: Rollout
+    description: Feature, experiment, variant, gate and staged-update signals.
+    query: |
+      SELECT * FROM chain(
+        a={ SELECT SourcePath, UserProfile, Key AS SignalName, Data AS SignalValue,
+              'LocalStorage/key-filter' AS ExtractionMethod
+            FROM LS WHERE Key =~ '(?i)(statsig|experiment|variant|rollout|feature|gate|latch)' },
+        b={ SELECT SourcePath, UserProfile, eventName AS SignalName,
+              properties AS SignalValue, eventTimestamp AS TimestampRaw,
+              'LocalStorage/telemetry-feature-event' AS ExtractionMethod
+            FROM Telemetry WHERE eventName =~ '(?i)(feature|experiment|variant|rollout|discovery)' },
+        c={ SELECT SourcePath, UserProfile, 'updaterLastSeenVersion' AS SignalName,
+              J.updaterBannerStagedAt.version AS SignalValue,
+              J.updaterBannerStagedAt.stagedAt AS TimestampRaw,
+              'config.json/staged-update' AS ExtractionMethod
+            FROM Configs WHERE J.updaterBannerStagedAt.version })

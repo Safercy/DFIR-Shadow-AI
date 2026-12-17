@@ -1,0 +1,20 @@
+name: Custom.Windows.Detection.FirefliesDesktopPresence
+type: CLIENT
+description: "Read-only Fireflies presence, processes and Sentry-reported versions. Presence does not prove a particular meeting was recorded. Default roots cover conventional C: profiles; parameters support relocated profiles. Sentry architecture is reported as application telemetry, not authoritative host architecture."
+parameters:
+  - name: RootGlob
+    default: C:/Users/*/AppData/Roaming/Fireflies
+    description: Fireflies profile root glob. Override for relocated profiles or forensic copies.
+  - name: Accessor
+    default: ntfs
+    description: Use ntfs on a live Windows volume, file for an offline copy.
+resources:
+  timeout: 60
+sources:
+  - name: Roots
+    query: SELECT * FROM if(condition={SELECT OSPath AS SourcePath FROM glob(globs=RootGlob, accessor=Accessor) WHERE IsDir},then={SELECT OSPath AS SourcePath FROM glob(globs=RootGlob, accessor=Accessor) WHERE IsDir},else={SELECT RootGlob AS SourcePath,'NoProfileMatched' AS Status FROM scope()})
+  - name: Processes
+    precondition: SELECT OS FROM info() WHERE OS='windows'
+    query: SELECT Pid, Ppid, Name, Exe, CreateTime FROM pslist() WHERE Name =~ '(?i)fireflies'
+  - name: Versions
+    query: SELECT OSPath AS SourcePath, parse_json(data=read_file(filename=OSPath,accessor=Accessor,length=1048576)).event.contexts AS ReportedContexts FROM glob(globs=RootGlob+'/sentry/scope_v3.json',accessor=Accessor) WHERE Size <= 1048576

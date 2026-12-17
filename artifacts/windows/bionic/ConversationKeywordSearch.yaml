@@ -1,0 +1,32 @@
+name: Custom.Windows.Applications.LMStudio.ConversationKeywordSearch
+type: CLIENT
+description: Search LM Studio/Bionic conversation stores, SQLite WALs and caches for conversation keywords, returning byte offsets and context.
+parameters:
+  - name: ProfileGlob
+    default: C:/Users/*
+  - name: Accessor
+    default: ntfs
+  - name: YaraRule
+    type: yara
+    default: |
+      rule ConversationKeywords {
+        strings:
+          $fricadelle = /fricadelle/i ascii wide
+          $fritzadelle = /fritzadelle/i ascii wide
+          $frikadelle = /frikadelle/i ascii wide
+          $fricandelle = /fricandelle/i ascii wide
+        condition: any of them
+      }
+precondition: SELECT OS FROM info() WHERE OS='windows'
+sources:
+  - name: Hits
+    query: |
+      LET Profiles=SELECT OSPath AS UserProfile FROM glob(globs=ProfileGlob,accessor=Accessor) WHERE IsDir
+      LET Candidates=SELECT * FROM foreach(row=Profiles,query={
+        SELECT UserProfile,OSPath,Size,Mtime,Ctime,Btime
+        FROM glob(globs=[UserProfile+'/.lmstudio/conversations/**',UserProfile+'/.lmstudio/apps/bionic/**',UserProfile+'/AppData/Roaming/Bionic/**'],accessor=Accessor)
+        WHERE NOT IsDir AND Size <= 268435456 })
+      SELECT * FROM foreach(row=Candidates,query={
+        SELECT UserProfile,OSPath AS SourcePath,Size,Mtime,Ctime,Btime,Rule,Tags,Meta,
+          File,Offset,String,Block,serialize(item=String) AS Match
+        FROM yara(rules=YaraRule,files=OSPath,accessor=Accessor,context=256) })

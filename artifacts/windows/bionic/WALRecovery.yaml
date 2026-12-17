@@ -1,0 +1,54 @@
+name: Custom.Windows.Applications.LMStudio.BionicWALRecovery
+type: CLIENT
+description: Acquire Bionic conversation SQLite databases with WAL/SHM companions and recover keyword context from active WAL pages.
+parameters:
+  - name: ProfileGlob
+    default: C:/Users/*
+  - name: Accessor
+    default: ntfs
+  - name: YaraRule
+    type: yara
+    default: |
+      rule ConversationKeywords {
+        strings:
+          $fricadelle = /fricadelle/i ascii wide
+          $fritzadelle = /fritzadelle/i ascii wide
+          $frikadelle = /frikadelle/i ascii wide
+          $fricandelle = /fricandelle/i ascii wide
+        condition: any of them
+      }
+precondition: SELECT OS FROM info() WHERE OS='windows'
+export: |
+  LET Profiles=SELECT OSPath AS UserProfile FROM glob(globs=ProfileGlob,accessor=Accessor) WHERE IsDir
+  LET SQLiteFiles=SELECT * FROM foreach(row=Profiles,query={
+    SELECT UserProfile,OSPath,Size,Mtime,Ctime,Btime,Atime
+    FROM glob(globs=UserProfile+'/.lmstudio/apps/bionic/**/{ng-sessions.sqlite,ng-sessions.sqlite-wal,ng-sessions.sqlite-shm}',accessor=Accessor)
+    WHERE NOT IsDir })
+sources:
+  - name: SQLiteFiles
+    query: |
+      SELECT UserProfile,OSPath,Size,Mtime,Ctime,Btime,Atime,
+        hash(path=OSPath,accessor=Accessor).SHA256 AS SHA256,
+        upload(file=OSPath,accessor=Accessor) AS Upload
+      FROM SQLiteFiles
+  - name: WALKeywordHits
+    query: |
+      SELECT * FROM foreach(row=SQLiteFiles,query={
+        SELECT UserProfile,OSPath AS SourcePath,Size,Mtime,Rule,File,Offset,String,Block,
+          serialize(item=String) AS Match
+        FROM yara(rules=YaraRule,files=OSPath,accessor=Accessor,context=256)
+        WHERE OSPath =~ '(?i)-wal$' })
+  - name: CurrentSessions
+    query: |
+      LET DBs=SELECT * FROM SQLiteFiles WHERE OSPath =~ '(?i)ng-sessions[.]sqlite$'
+      SELECT * FROM foreach(row=DBs,query={
+        SELECT OSPath AS DBPath,session_id,session_name,committed_head_entry_id,updated_timestamp,
+          is_transient,is_temporary,parent_session_id,parse_json(data=session_json) AS Session
+        FROM sqlite(file=OSPath,accessor=Accessor,query='SELECT * FROM sessions ORDER BY updated_timestamp') })
+  - name: CurrentEntries
+    query: |
+      LET DBs=SELECT * FROM SQLiteFiles WHERE OSPath =~ '(?i)ng-sessions[.]sqlite$'
+      SELECT * FROM foreach(row=DBs,query={
+        SELECT OSPath AS DBPath,id,previous_id,redirect_to_id,referenced_session_id,
+          resource_namespace,resource_identifier,parse_json(data=entry_json) AS Entry
+        FROM sqlite(file=OSPath,accessor=Accessor,query='SELECT * FROM chat_entries') })

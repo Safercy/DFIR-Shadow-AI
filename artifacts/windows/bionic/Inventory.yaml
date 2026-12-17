@@ -1,0 +1,54 @@
+name: Custom.Windows.Applications.LMStudio.Inventory
+type: CLIENT
+description: Read-only LM Studio/Bionic inventory, conversations, models and runtime metadata.
+parameters:
+  - name: ProfileGlob
+    default: C:/Users/*
+  - name: Accessor
+    default: ntfs
+precondition: SELECT OS FROM info() WHERE OS='windows'
+export: |
+  LET Profiles=SELECT OSPath AS UserProfile FROM glob(globs=ProfileGlob,accessor=Accessor) WHERE IsDir
+sources:
+  - name: Presence
+    query: |
+      SELECT * FROM foreach(row=Profiles,query={
+        SELECT UserProfile,OSPath AS SourcePath,IsDir,Size,Mtime,Ctime,Btime
+        FROM glob(globs=[UserProfile+'/.lmstudio',UserProfile+'/AppData/Roaming/LM Studio',UserProfile+'/AppData/Local/Programs/LM Studio/**3/LM Studio.exe',UserProfile+'/AppData/Local/LM Studio/**3/LM Studio.exe'],accessor=Accessor) })
+  - name: Processes
+    query: SELECT Pid,Ppid,Name,Exe,CommandLine,Username,CreateTime FROM pslist() WHERE Name=~'(?i)lm studio|lms|bionic' OR Exe=~'(?i)lm studio|lmstudio|bionic'
+  - name: Files
+    query: |
+      SELECT * FROM foreach(row=Profiles,query={
+        SELECT UserProfile,OSPath AS SourcePath,IsDir,Size,Mtime,Ctime,Btime,Atime
+        FROM glob(globs=[UserProfile+'/.lmstudio/**12',UserProfile+'/AppData/Roaming/LM Studio/**8'],accessor=Accessor) }) LIMIT 100000
+  - name: Conversations
+    query: |
+      SELECT * FROM foreach(row=Profiles,query={
+        SELECT UserProfile,OSPath AS SourcePath,Size,Mtime,Ctime,Btime,
+          parse_json(data=read_file(filename=OSPath,accessor=Accessor,length=67108864)) AS Conversation
+        FROM glob(globs=[UserProfile+'/.lmstudio/conversations/**/*.conversation.json',UserProfile+'/.lmstudio/apps/bionic/**/conversations/**'],accessor=Accessor)
+        WHERE NOT IsDir AND Size <= 67108864 })
+  - name: BionicMetadata
+    query: |
+      SELECT * FROM foreach(row=Profiles,query={
+        SELECT UserProfile,OSPath AS SourcePath,Size,Mtime,Ctime,Btime,
+          parse_json(data=read_file(filename=OSPath,accessor=Accessor,length=16777216)) AS JSON
+        FROM glob(globs=[UserProfile+'/.lmstudio/apps/bionic/settings.json',UserProfile+'/.lmstudio/apps/bionic/projects/*/project.json',UserProfile+'/.lmstudio/apps/bionic/.internal/{settings.json,backend-preferences-v1.json,projects-registry.json,model-index-cache.json,ng-cloud-models.json,download-jobs-info.json,lm-link-account-status-cache.json,server-logs-state.json,artifact-permissions-list.json}',UserProfile+'/.lmstudio/.internal/ui-state/bionic/*.json'],accessor=Accessor)
+        WHERE NOT IsDir AND Size <= 16777216 })
+  - name: SQLiteSchema
+    query: |
+      SELECT * FROM foreach(row=Profiles,query={
+        SELECT OSPath AS DBPath FROM glob(globs=UserProfile+'/.lmstudio/apps/bionic/**/ng-sessions.sqlite',accessor=Accessor) WHERE NOT IsDir
+      },query={
+        SELECT DBPath,name,type,sql FROM sqlite(file=DBPath,accessor=Accessor,query='SELECT name,type,sql FROM sqlite_master ORDER BY type,name')
+      })
+  - name: ModelFiles
+    query: |
+      SELECT * FROM foreach(row=Profiles,query={
+        SELECT UserProfile,OSPath AS SourcePath,Size,Mtime,Ctime,Btime,
+          hash(path=OSPath,accessor=Accessor).SHA256 AS SHA256
+        FROM glob(globs=[UserProfile+'/.lmstudio/models/**/*.{gguf,safetensors,json}',UserProfile+'/.lmstudio/hub/models/**/*.{gguf,safetensors,json}',UserProfile+'/.cache/lm-studio/models/**/*.{gguf,safetensors,json}'],accessor=Accessor)
+        WHERE NOT IsDir })
+  - name: Registry
+    query: SELECT OSPath,Name,Data,Mtime FROM glob(globs=['HKEY_USERS/*/Software/Microsoft/Windows/CurrentVersion/Uninstall/**','HKEY_USERS/*/Software/Classes/**'],accessor='registry') WHERE OSPath=~'(?i)lm.?studio|bionic' OR serialize(item=Data)=~'(?i)lm.?studio|bionic'

@@ -1,0 +1,15 @@
+name: Custom.Windows.Applications.ClaudeDesktop.Collection
+type: CLIENT
+description: Read-only NTFS acquisition of volatile and high-value Claude Desktop artifacts, including HTTP caches. No logout or decryption.
+parameters:
+  - name: ProfileGlob
+    default: C:/Users/*
+  - name: Accessor
+    default: ntfs
+precondition: SELECT OS FROM info() WHERE OS='windows'
+sources:
+  - name: Files
+    query: |
+      LET Profiles=SELECT OSPath AS UserProfile FROM glob(globs=ProfileGlob,accessor=Accessor) WHERE IsDir
+      LET C=SELECT * FROM foreach(row=Profiles,query={SELECT UserProfile,OSPath,Size,Mtime,Ctime,Btime,Atime FROM glob(globs=[UserProfile+'/AppData/Roaming/Claude/{Network,Local Storage,Session Storage,IndexedDB,Cache,Code Cache,Service Worker,logs,local-agent-mode-sessions,claude-code-sessions,cowork_plugins}/**',UserProfile+'/AppData/Roaming/Claude/{Local State,Preferences,config.json,claude_desktop_config.json}',UserProfile+'/AppData/Local/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude/{Network,Local Storage,Session Storage,IndexedDB,Cache,Code Cache,Service Worker,logs,local-agent-mode-sessions,claude-code-sessions,cowork_plugins}/**',UserProfile+'/AppData/Local/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude/{Local State,Preferences,config.json,claude_desktop_config.json}'],accessor=Accessor) WHERE NOT IsDir})
+      SELECT UserProfile,OSPath,Size,Mtime,Ctime,Btime,Atime,hash(path=OSPath,accessor=Accessor).SHA256 AS SourceSHA256,upload(file=OSPath,accessor=Accessor) AS Upload FROM C

@@ -1,0 +1,15 @@
+name: Custom.Windows.Applications.LMStudio.Collection
+type: CLIENT
+description: Read-only collection of LM Studio/Bionic sessions, projects, attachments, settings, indexes and logs; model binaries excluded.
+parameters:
+  - name: ProfileGlob
+    default: C:/Users/*
+  - name: Accessor
+    default: ntfs
+precondition: SELECT OS FROM info() WHERE OS='windows'
+sources:
+  - name: Files
+    query: |
+      LET Profiles=SELECT OSPath AS UserProfile FROM glob(globs=ProfileGlob,accessor=Accessor) WHERE IsDir
+      LET C=SELECT * FROM foreach(row=Profiles,query={SELECT UserProfile,OSPath,Size,Mtime,Ctime,Btime,Atime FROM glob(globs=[UserProfile+'/.lmstudio/conversations/**',UserProfile+'/.lmstudio/projects/**',UserProfile+'/.lmstudio/apps/bionic/conversations/**',UserProfile+'/.lmstudio/apps/bionic/projects/**',UserProfile+'/.lmstudio/apps/bionic/user-files/**',UserProfile+'/.lmstudio/apps/bionic/working-directories/**',UserProfile+'/.lmstudio/apps/bionic/workspace/**',UserProfile+'/.lmstudio/apps/bionic/server-logs/**',UserProfile+'/.lmstudio/apps/bionic/settings.json',UserProfile+'/.lmstudio/apps/bionic/.internal/*.{json,sqlite,sqlite-wal,sqlite-shm,log}',UserProfile+'/.lmstudio/apps/bionic/.internal/api-prediction-history/**',UserProfile+'/.lmstudio/apps/bionic/.internal/retrieval-sessions/**',UserProfile+'/.lmstudio/.internal/ui-state/bionic/**',UserProfile+'/.lmstudio/{config,settings,logs,presets}/**',UserProfile+'/.lmstudio/*.{json,jsonl,yaml,yml,log}',UserProfile+'/AppData/Roaming/LM Studio/{Local Storage,Session Storage,IndexedDB,logs}/**',UserProfile+'/AppData/Roaming/LM Studio/{Local State,Preferences,config.json}'],accessor=Accessor) WHERE NOT IsDir AND Size <= 268435456})
+      SELECT UserProfile,OSPath,Size,Mtime,Ctime,Btime,Atime,hash(path=OSPath,accessor=Accessor).SHA256 AS SourceSHA256,upload(file=OSPath,accessor=Accessor) AS Upload FROM C

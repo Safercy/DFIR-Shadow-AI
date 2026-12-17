@@ -1,0 +1,35 @@
+name: Custom.Windows.Applications.LMStudio.BionicServerLogs
+type: CLIENT
+description: Collect and parse LM Studio Bionic server logs, including rotated files.
+parameters:
+  - name: ProfileGlob
+    default: C:/Users/*
+  - name: Accessor
+    default: ntfs
+precondition: SELECT OS FROM info() WHERE OS='windows'
+export: |
+  LET Profiles=SELECT OSPath AS UserProfile FROM glob(globs=ProfileGlob,accessor=Accessor) WHERE IsDir
+  LET LogFiles=SELECT * FROM foreach(row=Profiles,query={
+    SELECT UserProfile,OSPath,Size,Mtime,Ctime,Btime,Atime
+    FROM glob(globs=[UserProfile+'/.lmstudio/apps/bionic/server-logs/**',UserProfile+'/.lmstudio/server-logs/**'],accessor=Accessor)
+    WHERE NOT IsDir })
+sources:
+  - name: Files
+    query: |
+      SELECT UserProfile,OSPath,Size,Mtime,Ctime,Btime,Atime,
+        hash(path=OSPath,accessor=Accessor).SHA256 AS SHA256,
+        upload(file=OSPath,accessor=Accessor) AS Upload
+      FROM LogFiles
+  - name: Entries
+    query: |
+      SELECT * FROM foreach(row=LogFiles,query={
+        SELECT UserProfile,OSPath AS SourcePath,Line,
+          parse_string_with_regex(string=Line,regex='^\\[(?P<LocalTime>[^]]+)\\]\\[(?P<Level>[^]]+)\\](?:\\[(?P<Component>[^]]+)\\])? ?(?P<Message>.*)$') AS Parsed
+        FROM parse_lines(filename=OSPath,accessor=Accessor) })
+  - name: State
+    query: |
+      SELECT * FROM foreach(row=Profiles,query={
+        SELECT UserProfile,OSPath AS SourcePath,Size,Mtime,
+          parse_json(data=read_file(filename=OSPath,accessor=Accessor,length=1048576)) AS State
+        FROM glob(globs=UserProfile+'/.lmstudio/apps/bionic/.internal/server-logs-state.json',accessor=Accessor)
+        WHERE NOT IsDir })
