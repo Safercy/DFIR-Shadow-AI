@@ -11,17 +11,17 @@ Contrôles effectués les 10, 11 et 13 septembre 2026 :
   `operation not permitted`, documenté comme une limite d'accès.
 - Correction Codex CLI : tests synthétiques de portée entre deux bases, texte
   Unicode, nombre de parties, commandes, prompts de rollout et événements de jetons.
-- Bionic (LM Studio) : les 6 artefacts ont été exécutés sur `LOICCASTEL4922`
+- Bionic (LM Studio) : les 6 artefacts ont été exécutés sur un poste de lab Windows
   (Windows, Velociraptor 0.77.2), Bionic `1.1.2+11` ; 7 sessions et 30 entrées
   restituées sur 3 bases `ng-sessions.sqlite` acquises avec WAL/SHM. Tables de
   pièces jointes et de checkpoints vides sur cet hôte — non généralisable à
   d'autres installations.
-- Wispr Flow : les 4 artefacts ont été exécutés sur `LOICCASTEL4922`, Wispr Flow
+- Wispr Flow : les 4 artefacts ont été exécutés sur un poste de lab Windows, Wispr Flow
   `1.6.827` ; 13 lignes `History` restituées (neuf ASR non vides, neuf textes
   édités). `Registry` a produit des lignes utiles mais aussi une pile interne
   VQL sur certaines valeurs sur cet hôte ; sa couverture n'est pas exhaustive.
 - Fireflies Desktop : les 5 artefacts ont été chargés côté serveur et exécutés
-  réellement sur `LOICCASTEL4922`, Fireflies `0.1.44`. `LocalContent` reproduit
+  réellement sur un poste de lab Windows, Fireflies `0.1.44`. `LocalContent` reproduit
   en VQL pur les métadonnées déjà connues (2 enregistrements, 1 note manuelle).
   `AskFredMessages` a restitué un thread complet (4 échanges, 8 messages) en
   609 ms sans upload, avec correspondance exacte contre le parseur Python hors
@@ -36,7 +36,7 @@ Contrôles effectués les 10, 11 et 13 septembre 2026 :
   preuve négative, corrigé avec un accès optionnel aux champs. Le retest final
   a traité six JSONL (14 831 534 octets) en 4,30 s : 6 573 entrées, 3 244 blocs
   normalisés, 48 entrées d'historique ; `.credentials.json` jamais lu.
-- Claude Desktop : les artefacts ont été exécutés sur `LOICCASTEL4922` (Windows 11
+- Claude Desktop : les artefacts ont été exécutés sur un poste de lab (Windows 11
   ARM64), Claude Desktop MSIX `1.49585.0.0`. La collecte NTFS ciblée a restitué
   243 fichiers avec SHA-256 source. Le cache conversationnel ayant été vidé avant
   l'analyse, seuls brouillons, identifiants de conversation/projet et métadonnées

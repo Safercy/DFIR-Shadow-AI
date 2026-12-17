@@ -39,7 +39,7 @@ toute désinstallation ou purge.
 
 ## Validation et limites
 
-Les 6 artefacts ont été chargés et exécutés sur `LOICCASTEL4922` (Windows,
+Les 6 artefacts ont été chargés et exécutés sur un poste de lab (Windows,
 Velociraptor 0.77.2) : Bionic `1.1.2+11`, Electron `43.1.0`. La collecte a
 restitué 7 sessions et 30 entrées sur 3 bases acquises avec leurs WAL/SHM ;
 les tables de pièces jointes et de checkpoints étaient vides sur cet hôte. Une

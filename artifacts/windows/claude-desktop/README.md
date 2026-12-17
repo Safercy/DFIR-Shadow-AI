@@ -37,8 +37,8 @@ actif, puis `PromptExtraction` et `ContentAndAttachments` pour le contenu.
 
 ## Validation et limites
 
-Les artefacts ont été exécutés sur `LOICCASTEL4922` (Windows 11 ARM64,
-Velociraptor 0.77.2) avec Claude Desktop MSIX `1.49585.0.0`. La collecte NTFS
+Les artefacts ont été exécutés sur un poste de lab Windows 11 ARM64
+(Velociraptor 0.77.2) avec Claude Desktop MSIX `1.49585.0.0`. La collecte NTFS
 ciblée a restitué 243 fichiers (3,9 Mo) avec leur SHA-256 source. Sur cet hôte,
 le cache conversationnel avait été vidé juste avant l'analyse : seuls des
 brouillons, des identifiants de conversation et de projet, ainsi que des

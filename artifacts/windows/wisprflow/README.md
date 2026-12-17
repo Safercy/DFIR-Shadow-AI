@@ -42,7 +42,7 @@ existent.
 
 ## Validation et limites
 
-Les 4 artefacts ont été chargés et exécutés sur `LOICCASTEL4922` (Windows 11
+Les 4 artefacts ont été chargés et exécutés sur un poste de lab (Windows 11
 Pro 25H2, Velociraptor 0.77.2), Wispr Flow `1.6.827`. `History` a restitué 13
 lignes (neuf ASR non vides, neuf textes édités, aucune capture d'écran non
 vide). Un meeting Notetaker finalisé a été observé sur cette version Windows —
