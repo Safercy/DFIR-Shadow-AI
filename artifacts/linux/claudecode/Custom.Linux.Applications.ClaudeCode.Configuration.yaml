@@ -1,0 +1,62 @@
+name: Custom.Linux.Applications.ClaudeCode.Configuration
+type: CLIENT
+description: Collects Claude Code configuration, account attribution, MCP definitions and hook commands on Linux. Credential token files are intentionally excluded. Environment values are hidden unless IncludeSensitiveValues is enabled.
+precondition: SELECT OS FROM info() WHERE OS = 'linux'
+parameters:
+  - name: PasswordFile
+    default: /etc/passwd
+    description: passwd file used for user and home enumeration; override for mounted evidence or fixtures.
+  - name: UserRegex
+    default: .
+    type: regex
+  - name: Accessor
+    default: file
+  - name: IncludeSensitiveValues
+    type: bool
+    default: false
+  - name: MaxConfigBytes
+    type: int
+    default: 8388608
+resources:
+  timeout: 300
+export: |-
+  LET Users <= SELECT User, Homedir FROM Artifact.Linux.Sys.Users(PasswordFile=PasswordFile)
+   WHERE User =~ UserRegex AND Homedir
+  LET ConfigFiles <= SELECT * FROM foreach(row=Users, query={
+   SELECT User, Homedir, OSPath AS SourcePath, Name, Size, Mtime,
+    if(condition=Size <= MaxConfigBytes, then=parse_json(data=read_file(filename=OSPath, accessor=Accessor, length=MaxConfigBytes))) AS Data
+   FROM glob(accessor=Accessor, globs=[Homedir + '/.claude.json', Homedir + '/.claude/settings.json', Homedir + '/.claude/remote-settings.json', Homedir + '/.claude/policy-limits.json', Homedir + '/.claude/plugins/installed_plugins.json', Homedir + '/.claude/plugins/known_marketplaces.json', Homedir + '/*/.mcp.json', Homedir + '/*/*/.mcp.json', Homedir + '/*/*/*/.mcp.json', Homedir + '/**/.claude/settings.json', Homedir + '/**/.claude/settings.local.json'])
+   WHERE NOT IsDir
+  })
+  LET ManagedFiles <= SELECT 'root' AS User, '/etc' AS Homedir,
+   OSPath AS SourcePath, Name, Size, Mtime,
+   if(condition=Size <= MaxConfigBytes, then=parse_json(data=read_file(filename=OSPath, accessor=Accessor, length=MaxConfigBytes))) AS Data
+   FROM glob(accessor=Accessor, globs=['/etc/claude-code/managed-settings.json', '/etc/claude-code/managed-settings.d/*.json', '/etc/claude-code/managed-mcp.json'])
+   WHERE NOT IsDir
+  LET AllConfigs <= SELECT * FROM chain(a={SELECT * FROM ConfigFiles}, b={SELECT * FROM ManagedFiles})
+sources:
+  - name: Files
+    query: SELECT User, SourcePath, Name, Size, Mtime, if(condition=Data, then='Parsed', else='MalformedOrTooLarge') AS Status FROM AllConfigs
+  - name: Accounts
+    query: |
+      SELECT User, SourcePath, Data.oauthAccount.accountUuid AS AccountUuid,
+       Data.oauthAccount.emailAddress AS EmailAddress,
+       Data.oauthAccount.organizationUuid AS OrganizationUuid,
+       Data.oauthAccount.organizationRole AS OrganizationRole,
+       Data.oauthAccount.workspaceRole AS WorkspaceRole
+      FROM AllConfigs WHERE Data.oauthAccount
+  - name: MCPServers
+    query: |
+      SELECT * FROM foreach(row={SELECT * FROM AllConfigs WHERE Data.mcpServers}, query={
+       SELECT User, SourcePath, _key AS ServerName, _value.type AS Type,
+        _value.command AS Command, _value.args AS Args, _value.url AS Url,
+        if(condition=IncludeSensitiveValues, then=_value.env, else=if(condition=_value.env, then='[present; hidden]')) AS Environment,
+        if(condition=_value.env, then=true, else=false) AS HasEnvironment,
+        if(condition=_value.headers, then=true, else=false) AS HasHeaders
+       FROM items(item=Data.mcpServers)
+      })
+  - name: Hooks
+    query: |
+      SELECT User, SourcePath, Data.hooks AS Hooks,
+       'Review hook commands as arbitrary code execution configuration' AS Interpretation
+      FROM AllConfigs WHERE Data.hooks

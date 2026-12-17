@@ -1,0 +1,160 @@
+name: Custom.Generic.Detection.AIToolsPresence
+type: CLIENT
+description: |
+  Lightweight cross-platform presence detection for AI tools covered by this
+  research repository. Returns filesystem and live-process metadata only. It
+  does not read configuration, credentials, prompts, conversations, databases,
+  logs or file contents, and performs no uploads.
+
+  Coverage follows the platforms actually researched: Windows for ChatGPT /
+  Codex Desktop, Codex CLI, Cursor, Claude Desktop, Bionic/LM Studio,
+  Fireflies, Microsoft 365 Copilot and Wispr Flow; Linux for Claude Code; macOS
+  for OpenClaw (including historical Clawdbot/Moltbot names).
+parameters:
+  - name: WindowsProfileGlob
+    default: C:/Users/*
+  - name: LinuxPasswordFile
+    default: /etc/passwd
+  - name: LinuxUserRegex
+    default: .
+    type: regex
+  - name: MacProfileGlob
+    default: /Users/*
+resources:
+  timeout: 180
+export: |-
+  LET WindowsPaths <= SELECT * FROM chain(
+   chatgpt={
+    SELECT 'ChatGPT/Codex Desktop' AS Tool, 'ProfileOrPackage' AS EvidenceType,
+     OSPath AS SourcePath, parse_string_with_regex(string=OSPath, regex='''(?i)C:[\\/]Users[\\/](?P<User>[^\\/]+)''').User AS UserProfile,
+     IsDir, Size, Mtime, Ctime, Btime
+    FROM glob(accessor='ntfs', globs=[
+     WindowsProfileGlob + '/AppData/Local/Packages/OpenAI.Codex_*',
+     WindowsProfileGlob + '/AppData/Roaming/ChatGPT',
+     WindowsProfileGlob + '/AppData/Local/ChatGPT',
+     WindowsProfileGlob + '/AppData/Roaming/Codex',
+     WindowsProfileGlob + '/AppData/Local/Codex'])
+   },
+   codexcli={
+    SELECT 'Codex CLI' AS Tool, 'Profile' AS EvidenceType, OSPath AS SourcePath,
+     parse_string_with_regex(string=OSPath, regex='''(?i)C:[\\/]Users[\\/](?P<User>[^\\/]+)''').User AS UserProfile,
+     IsDir, Size, Mtime, Ctime, Btime
+    FROM glob(accessor='ntfs', globs=WindowsProfileGlob + '/.codex')
+   },
+   cursor={
+    SELECT 'Cursor' AS Tool, 'ProfileOrInstall' AS EvidenceType, OSPath AS SourcePath,
+     parse_string_with_regex(string=OSPath, regex='''(?i)C:[\\/]Users[\\/](?P<User>[^\\/]+)''').User AS UserProfile,
+     IsDir, Size, Mtime, Ctime, Btime
+    FROM glob(accessor='ntfs', globs=[WindowsProfileGlob + '/.cursor',
+     WindowsProfileGlob + '/AppData/Roaming/Cursor',
+     WindowsProfileGlob + '/AppData/Local/Programs/cursor/Cursor.exe',
+     'C:/Program Files/Cursor/Cursor.exe', 'C:/Program Files (x86)/Cursor/Cursor.exe'])
+   },
+   claude={
+    SELECT 'Claude Desktop' AS Tool, 'ProfileOrInstall' AS EvidenceType, OSPath AS SourcePath,
+     parse_string_with_regex(string=OSPath, regex='''(?i)C:[\\/]Users[\\/](?P<User>[^\\/]+)''').User AS UserProfile,
+     IsDir, Size, Mtime, Ctime, Btime
+    FROM glob(accessor='ntfs', globs=[WindowsProfileGlob + '/AppData/Roaming/Claude',
+     WindowsProfileGlob + '/AppData/Local/Packages/Claude_pzs8sxrjxfjjc',
+     WindowsProfileGlob + '/AppData/Local/AnthropicClaude',
+     WindowsProfileGlob + '/AppData/Local/Microsoft/WindowsApps/Claude.exe'])
+   },
+   bionic={
+    SELECT 'Bionic / LM Studio' AS Tool, 'ProfileOrInstall' AS EvidenceType, OSPath AS SourcePath,
+     parse_string_with_regex(string=OSPath, regex='''(?i)C:[\\/]Users[\\/](?P<User>[^\\/]+)''').User AS UserProfile,
+     IsDir, Size, Mtime, Ctime, Btime
+    FROM glob(accessor='ntfs', globs=[WindowsProfileGlob + '/.lmstudio',
+     WindowsProfileGlob + '/AppData/Roaming/Bionic',
+     WindowsProfileGlob + '/AppData/Roaming/LM Studio',
+     WindowsProfileGlob + '/AppData/Local/Programs/Bionic',
+     WindowsProfileGlob + '/AppData/Local/Programs/LM Studio'])
+   },
+   fireflies={
+    SELECT 'Fireflies Desktop' AS Tool, 'ProfileOrInstall' AS EvidenceType, OSPath AS SourcePath,
+     parse_string_with_regex(string=OSPath, regex='''(?i)C:[\\/]Users[\\/](?P<User>[^\\/]+)''').User AS UserProfile,
+     IsDir, Size, Mtime, Ctime, Btime
+    FROM glob(accessor='ntfs', globs=[WindowsProfileGlob + '/AppData/Roaming/Fireflies',
+     WindowsProfileGlob + '/AppData/Local/Programs/fireflies-desktop/Fireflies.exe'])
+   },
+   m365={
+    SELECT 'Microsoft 365 Copilot' AS Tool, 'ProfileOrPackage' AS EvidenceType, OSPath AS SourcePath,
+     parse_string_with_regex(string=OSPath, regex='''(?i)C:[\\/]Users[\\/](?P<User>[^\\/]+)''').User AS UserProfile,
+     IsDir, Size, Mtime, Ctime, Btime
+    FROM glob(accessor='ntfs', globs=[
+     WindowsProfileGlob + '/AppData/Local/Packages/Microsoft.MicrosoftOfficeHub_*',
+     WindowsProfileGlob + '/AppData/Local/Microsoft/M365Copilot',
+     'C:/Program Files/WindowsApps/Microsoft.MicrosoftOfficeHub_*'])
+   },
+   wispr={
+    SELECT 'Wispr Flow' AS Tool, 'ProfileOrInstall' AS EvidenceType, OSPath AS SourcePath,
+     parse_string_with_regex(string=OSPath, regex='''(?i)C:[\\/]Users[\\/](?P<User>[^\\/]+)''').User AS UserProfile,
+     IsDir, Size, Mtime, Ctime, Btime
+    FROM glob(accessor='ntfs', globs=[WindowsProfileGlob + '/AppData/Roaming/Wispr Flow',
+     WindowsProfileGlob + '/AppData/Local/WisprFlow',
+     WindowsProfileGlob + '/AppData/Local/Programs/Wispr Flow',
+     'C:/Program Files/Wispr Flow'])
+   })
+  LET LinuxUsers <= SELECT User, Homedir
+   FROM Artifact.Linux.Sys.Users(PasswordFile=LinuxPasswordFile)
+   WHERE User =~ LinuxUserRegex AND Homedir
+  LET LinuxPaths <= SELECT * FROM foreach(row=LinuxUsers, query={
+   SELECT 'Claude Code' AS Tool, 'ProfileOrInstall' AS EvidenceType,
+    User AS UserProfile, OSPath AS SourcePath, IsDir, Size, Mtime, Ctime, Btime
+   FROM glob(globs=[Homedir + '/.claude', Homedir + '/.claude.json',
+    Homedir + '/.local/bin/claude', Homedir + '/.local/share/claude/versions'])
+  })
+  LET MacPaths <= SELECT * FROM chain(
+   state={
+    SELECT 'OpenClaw' AS Tool, 'Profile' AS EvidenceType, OSPath AS SourcePath,
+     parse_string_with_regex(string=OSPath, regex='''^/Users/(?P<User>[^/]+)''').User AS UserProfile,
+     IsDir, Size, Mtime, Ctime, Btime
+    FROM glob(globs=MacProfileGlob + '/.openclaw*') WHERE IsDir
+   },
+   app={
+    SELECT 'OpenClaw' AS Tool, 'Application' AS EvidenceType, OSPath AS SourcePath,
+     NULL AS UserProfile, IsDir, Size, Mtime, Ctime, Btime
+    FROM glob(globs='/Applications/OpenClaw.app')
+   },
+   persistence={
+    SELECT 'OpenClaw' AS Tool, 'LaunchAgentOrDaemon' AS EvidenceType, OSPath AS SourcePath,
+     parse_string_with_regex(string=OSPath, regex='''^/Users/(?P<User>[^/]+)''').User AS UserProfile,
+     IsDir, Size, Mtime, Ctime, Btime
+    FROM glob(globs=[MacProfileGlob + '/Library/LaunchAgents/ai.openclaw.*.plist',
+     MacProfileGlob + '/Library/LaunchAgents/com.openclaw.*.plist',
+     MacProfileGlob + '/Library/LaunchAgents/*clawdbot*.plist',
+     MacProfileGlob + '/Library/LaunchAgents/*moltbot*.plist',
+     '/Library/LaunchAgents/ai.openclaw.*.plist',
+     '/Library/LaunchDaemons/ai.openclaw.*.plist'])
+   })
+sources:
+  - name: WindowsPaths
+    precondition: SELECT OS FROM info() WHERE OS = 'windows'
+    query: SELECT Tool, EvidenceType, UserProfile, SourcePath, IsDir, Size, Mtime, Ctime, Btime FROM WindowsPaths
+  - name: WindowsProcesses
+    precondition: SELECT OS FROM info() WHERE OS = 'windows'
+    query: |
+      SELECT * FROM chain(
+       a={SELECT 'ChatGPT/Codex Desktop' AS Tool, 'Process' AS EvidenceType, Pid, Ppid, Name, Exe, Username, CreateTime FROM pslist() WHERE Name =~ '(?i)^chatgpt[.]exe$'},
+       b={SELECT 'Cursor' AS Tool, 'Process' AS EvidenceType, Pid, Ppid, Name, Exe, Username, CreateTime FROM pslist() WHERE Name =~ '(?i)^cursor[.]exe$'},
+       c={SELECT 'Claude Desktop' AS Tool, 'Process' AS EvidenceType, Pid, Ppid, Name, Exe, Username, CreateTime FROM pslist() WHERE Name =~ '(?i)^claude[.]exe$|cowork'},
+       d={SELECT 'Bionic / LM Studio' AS Tool, 'Process' AS EvidenceType, Pid, Ppid, Name, Exe, Username, CreateTime FROM pslist() WHERE Name =~ '(?i)bionic|lm studio|^lms[.]exe$'},
+       e={SELECT 'Fireflies Desktop' AS Tool, 'Process' AS EvidenceType, Pid, Ppid, Name, Exe, Username, CreateTime FROM pslist() WHERE Name =~ '(?i)^fireflies[.]exe$'},
+       f={SELECT 'Microsoft 365 Copilot' AS Tool, 'Process' AS EvidenceType, Pid, Ppid, Name, Exe, Username, CreateTime FROM pslist() WHERE Name =~ '(?i)^m365copilot[.]exe$'},
+       g={SELECT 'Wispr Flow' AS Tool, 'Process' AS EvidenceType, Pid, Ppid, Name, Exe, Username, CreateTime FROM pslist() WHERE Name =~ '(?i)wispr.*flow|flow.*wispr'})
+  - name: LinuxPaths
+    precondition: SELECT OS FROM info() WHERE OS = 'linux'
+    query: SELECT Tool, EvidenceType, UserProfile, SourcePath, IsDir, Size, Mtime, Ctime, Btime FROM LinuxPaths
+  - name: LinuxProcesses
+    precondition: SELECT OS FROM info() WHERE OS = 'linux'
+    query: SELECT 'Claude Code' AS Tool, 'Process' AS EvidenceType, Pid, Ppid, Name, Exe, Username, CreateTime FROM pslist() WHERE Name =~ '(?i)^claude$' OR Exe =~ '(?i)/claude$'
+  - name: MacPaths
+    precondition: SELECT OS FROM info() WHERE OS = 'darwin'
+    query: SELECT Tool, EvidenceType, UserProfile, SourcePath, IsDir, Size, Mtime, Ctime, Btime FROM MacPaths
+  - name: MacProcesses
+    precondition: SELECT OS FROM info() WHERE OS = 'darwin'
+    query: |
+      SELECT 'OpenClaw' AS Tool, 'Process' AS EvidenceType,
+       Pid, Ppid, Name, Exe, Username, CreateTime
+      FROM pslist()
+      WHERE Name =~ '(?i)^openclaw$'
+       OR CommandLine =~ '(?i)openclaw/dist/index[.]js|openclaw gateway|pi-coding-agent'

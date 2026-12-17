@@ -1,0 +1,22 @@
+name: Custom.Windows.Applications.WisprFlow.Registry
+type: CLIENT
+description: |
+  Targeted read-only Windows Registry triage for Wispr Flow: microphone consent,
+  uninstall metadata, autostart, policy, App Paths and user activity references.
+precondition: |
+  SELECT OS FROM info() WHERE OS = 'windows'
+sources:
+  - name: TargetedKeys
+    query: |
+      LET Hits = SELECT FullPath, Name, Data, Mtime FROM chain(
+        a={ SELECT * FROM glob(globs='HKEY_USERS/*/Software/Microsoft/Windows/CurrentVersion/CapabilityAccessManager/ConsentStore/microphone/NonPackaged/**', accessor='registry') },
+        b={ SELECT * FROM glob(globs='HKEY_USERS/*/Software/Microsoft/Windows/CurrentVersion/Run/**', accessor='registry') },
+        c={ SELECT * FROM glob(globs='HKEY_USERS/*/Software/Microsoft/Windows/CurrentVersion/Uninstall/**', accessor='registry') },
+        d={ SELECT * FROM glob(globs='HKEY_LOCAL_MACHINE/Software/Microsoft/Windows/CurrentVersion/Uninstall/**', accessor='registry') },
+        e={ SELECT * FROM glob(globs='HKEY_LOCAL_MACHINE/Software/WOW6432Node/Microsoft/Windows/CurrentVersion/Uninstall/**', accessor='registry') },
+        f={ SELECT * FROM glob(globs='HKEY_LOCAL_MACHINE/Software/Policies/WisprAI/Flow/**', accessor='registry') },
+        g={ SELECT * FROM glob(globs='HKEY_USERS/*/Software/Classes/Applications/**', accessor='registry') })
+      SELECT * FROM Hits WHERE FullPath =~ '(?i)wispr|flow' OR serialize(item=Data) =~ '(?i)wispr[ ]*flow|wisprflow'
+  - name: UserAssist
+    query: |
+      SELECT * FROM Artifact.Windows.Registry.UserAssist() WHERE Name =~ '(?i)wispr|flow' OR FullPath =~ '(?i)wispr|flow'

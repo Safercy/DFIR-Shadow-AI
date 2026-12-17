@@ -60,6 +60,121 @@ SHA-256 source : `37973fbfba82ce869ebd99b82a3598a356c87e05ed3bbc42201380f2277995
 - Source TokenUsage: LET imbriqué déplacé en requête différée hors du bloc foreach
 - Source RolloutPrompts: LET imbriqué déplacé en requête différée hors du bloc foreach
 
+## artifacts/windows/claude-desktop/Inventory.yaml
+
+Source : `claude_desktop/artifacts/Inventory.yaml`.
+SHA-256 source : `d3f51c28ade17160bf5caf5d285aaf446f0bae0bf2343965c2e95c4494fea1d7`.
+
+## artifacts/windows/claude-desktop/PromptExtraction.yaml
+
+Source : `claude_desktop/artifacts/PromptExtraction.yaml`.
+SHA-256 source : `312065e7b5ce3611d427451ecb8d4291e3ee9d2f526cb8b2f433f19be154e77b`.
+
+## artifacts/windows/claude-desktop/ContentAndAttachments.yaml
+
+Source : `claude_desktop/artifacts/ContentAndAttachments.yaml`.
+SHA-256 source : `992235bb124804724633fec62ffd84d2d20ac0741eedf240e01ae4e48e260427`.
+
+## artifacts/windows/claude-desktop/Collection.yaml
+
+Source : `claude_desktop/artifacts/Collection.yaml`.
+SHA-256 source : `a586b06a8bae28add5e43c29abdbcae9adbc82d2b3dd8bb0fc151ab3335c515a`.
+
+## artifacts/windows/bionic/Inventory.yaml
+
+Source : `bionic/artifacts/Inventory.yaml`.
+SHA-256 source : `1307b4b0e92153c5af0e4e771b49e7439912eb05f83f35e44b32133e8ae79432`.
+
+## artifacts/windows/bionic/ParseSessions.yaml
+
+Source : `bionic/artifacts/ParseSessions.yaml`.
+SHA-256 source : `e5a5b06a31b0c3a356db059659b06d224f3572c93b1014aa53da621cbea82093`.
+
+## artifacts/windows/bionic/WALRecovery.yaml
+
+Source : `bionic/artifacts/WALRecovery.yaml`.
+SHA-256 source : `6a3952d7b42fb326aa2d8ce530282e91f44f156b6d6038c94cc891c381efacdc`.
+
+## artifacts/windows/bionic/ConversationKeywordSearch.yaml
+
+Source : `bionic/artifacts/ConversationKeywordSearch.yaml`.
+SHA-256 source : `f24e0a168238fe16ab4aa0a972160f4a74fe8b892857b40c8eb055b8be828b60`.
+
+## artifacts/windows/bionic/ServerLogs.yaml
+
+Source : `bionic/artifacts/ServerLogs.yaml`.
+SHA-256 source : `d02261da6a05e89597bbf5d14d35c6e9e83bad86067b27a678a2ae3471f1d788`.
+
+## artifacts/windows/bionic/Collection.yaml
+
+Source : `bionic/artifacts/Collection.yaml`.
+SHA-256 source : `303969bcd50e4f70785fac1d64115f5d21c80c6ad732755fa9c7720cbceed151`.
+
+## artifacts/windows/wisprflow/Inventory.yaml
+
+Source : `wisprflow/artifacts/Inventory.yaml`.
+SHA-256 source : `edf4c3c9f929fd1f127501abb4ada5257038ce14caafedf627c4080a8be73bc1`.
+
+## artifacts/windows/wisprflow/Extraction.yaml
+
+Source : `wisprflow/artifacts/Extraction.yaml`.
+SHA-256 source : `ebb501b66038ee82fa9f4df133ec609f479f3ae6a91a168c6ff6d8be2a277306`.
+
+## artifacts/windows/wisprflow/Registry.yaml
+
+Source : `wisprflow/artifacts/Registry.yaml`.
+SHA-256 source : `0ca9f90576f8eadaa6ae78995919a619197ef996b536eddd587bd71ba6d5e833`.
+
+## artifacts/windows/wisprflow/Collection.yaml
+
+Source : `wisprflow/artifacts/Collection.yaml`.
+SHA-256 source : `34177e89cb51d087a12809041333be071e6d87b8f6a7bfc03fe2109d78057cb6`.
+
+## artifacts/windows/fireflies/Custom.Windows.Detection.FirefliesDesktopPresence.yaml
+
+Source : `fireflies/delivery/artifacts/Custom.Windows.Detection.FirefliesDesktopPresence.yaml`.
+SHA-256 source : `5692e978cff1097e8a4e20999b6cf85f6be3b3141d7c27887ce237cf3efcd549`.
+
+## artifacts/windows/fireflies/Custom.Windows.Applications.FirefliesDesktop.LocalContent.yaml
+
+Source : `fireflies/delivery/artifacts/Custom.Windows.Applications.FirefliesDesktop.LocalContent.yaml`.
+SHA-256 source : `80d5522b4b47c46eab83c8b9299482690e3fd369e06768cfb806c36cecc4cdc5`.
+
+## artifacts/windows/fireflies/Custom.Windows.Applications.FirefliesDesktop.AskFredMessages.yaml
+
+Source : `fireflies/delivery/artifacts/Custom.Windows.Applications.FirefliesDesktop.AskFredMessages.yaml`.
+SHA-256 source : `e528ec488737664bbb88db113ebb43293d67f3b296042a62410d50ab634b67f1`.
+
+## artifacts/windows/fireflies/Custom.Windows.Applications.FirefliesDesktop.Collection.yaml
+
+Source : `fireflies/delivery/artifacts/Custom.Windows.Applications.FirefliesDesktop.Collection.yaml`.
+SHA-256 source : `d7569d02f127a1ddb6db16c2ec71acac9cd4a8f5076cb4fb9707d12c2448047b`.
+
+## artifacts/windows/fireflies/Custom.Generic.Applications.FirefliesDesktop.ImportExtractedContent.yaml
+
+Source : `fireflies/delivery/artifacts/Custom.Generic.Applications.FirefliesDesktop.ImportExtractedContent.yaml`.
+SHA-256 source : `d8238921961146999ac506607260ba02cb0044dbf998fb84d61e0c92f0f50dd1`.
+
+## artifacts/linux/claudecode/Custom.Linux.Detection.ClaudeCodeActivity.yaml
+
+Source : `claudecode-linux/delivery/artifacts/Custom.Linux.Detection.ClaudeCodeActivity.yaml`.
+SHA-256 source : `051b848c29c29fd7c7e19ad97ed356ca7588c29f2d613f16d88d72958f3314ee`.
+
+## artifacts/linux/claudecode/Custom.Linux.Applications.ClaudeCode.Presence.yaml
+
+Source : `claudecode-linux/delivery/artifacts/Custom.Linux.Applications.ClaudeCode.Presence.yaml`.
+SHA-256 source : `eca7517344d025f5b5b370538ac0b168ba0bec095a9ae20da6d8f2e858abd0e1`.
+
+## artifacts/linux/claudecode/Custom.Linux.Applications.ClaudeCode.Configuration.yaml
+
+Source : `claudecode-linux/delivery/artifacts/Custom.Linux.Applications.ClaudeCode.Configuration.yaml`.
+SHA-256 source : `cfa3ea0a49156812902b1a0d46409634e73cd08c42eb83e4d331dc0e84d82aca`.
+
+## artifacts/linux/claudecode/Custom.Linux.Applications.ClaudeCode.SessionExtraction.yaml
+
+Source : `claudecode-linux/delivery/artifacts/Custom.Linux.Applications.ClaudeCode.SessionExtraction.yaml`.
+SHA-256 source : `6525ea962f32d1fce08f141d5b33762beafd0cf5c8315aacfdc6fd05f06d56ee`.
+
 ## artifacts/windows/m365copilot/Inventory.yaml
 
 Source : `m365copilot/artifacts/Inventory.yaml`.
@@ -126,6 +241,25 @@ n'ont pas été modifiés.
 
 ## Choix particuliers
 
+- Bionic (LM Studio) : 6 artefacts de la campagne finale du 11 septembre 2026 ;
+  filenames de recherche conservés (`ParseSessions`, `WALRecovery`, etc.) même si
+  leur `name` Velociraptor porte le préfixe `LMStudio`/`Bionic` selon le rôle.
+- Wispr Flow : 4 artefacts de la campagne finale du 11 septembre 2026 ; aucun
+  identifiant de machine, client ou flow codé en dur dans les définitions.
+- Fireflies Desktop : 5 artefacts de la campagne finale du 13 septembre 2026,
+  incluant `AskFredMessages`, qui remplace le besoin d'un parseur Python externe
+  (`ccl_chromium_reader`) pour le format de cache observé en version 0.1.44.
+  `ImportExtractedContent` n'a pas de précondition d'OS (destiné à la machine
+  d'analyse) mais reste classé sous `windows/fireflies/` pour cohérence avec le
+  reste du jeu d'artefacts de cette application.
+- Claude Desktop : 4 artefacts de la campagne du 11 septembre 2026, copiés sans
+  modification ; ils n'étaient pas encore intégrés au paquet final du 26 septembre.
+- Présence multi-outils : artefact générique du paquet final du 26 septembre 2026 ;
+  les requêtes de test, qui contiennent des identifiants de clients, sont exclues.
+- Claude Code CLI (Linux) : 4 artefacts de la campagne finale du 13 septembre
+  2026 ; fixtures synthétiques du dossier de recherche exclues de ce dépôt
+  (convention déjà appliquée à OpenClaw), seule leur description dans le README
+  de l'application est conservée.
 - ChatGPT Desktop : variantes extended retenues ; elles remplacent les mêmes noms d’artefacts des premiers exports.
 - Cursor : versions actuelles identiques au paquet final delivery, nom Presence conservé dans le classement par application.
 - Codex CLI : seuls les fichiers de recherche ajoutés dans la copie codex-results apportaient ces deux artefacts.

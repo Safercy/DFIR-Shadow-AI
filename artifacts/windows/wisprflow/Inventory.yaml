@@ -1,0 +1,64 @@
+name: Custom.Windows.Applications.WisprFlow.Inventory
+type: CLIENT
+description: |
+  Read-only inventory of Wispr Flow presence, data roots, SQLite schema, logs,
+  processes and microphone ConsentStore evidence. No application launch or logout.
+parameters:
+  - name: ProfileGlob
+    default: C:/Users/*
+  - name: Accessor
+    default: auto
+precondition: |
+  SELECT OS FROM info() WHERE OS = 'windows'
+export: |
+  LET Profiles = SELECT OSPath AS UserProfile FROM glob(globs=ProfileGlob, accessor=Accessor) WHERE IsDir
+  LET Roots = SELECT * FROM foreach(row=Profiles, query={
+    SELECT UserProfile, OSPath AS DataRoot, IsDir, Size, Mtime, Ctime, Btime, Atime
+    FROM glob(globs=UserProfile + '/AppData/Roaming/Wispr Flow', accessor=Accessor)
+  })
+  LET DBs = SELECT * FROM foreach(row=Profiles, query={
+    SELECT UserProfile, OSPath AS DBPath, Size, Mtime, Ctime, Btime, Atime
+    FROM glob(globs=UserProfile + '/AppData/Roaming/Wispr Flow/flow.sqlite', accessor=Accessor)
+    WHERE NOT IsDir
+  })
+sources:
+  - name: Presence
+    query: |
+      SELECT * FROM chain(
+        a={ SELECT 'DataRoot' AS EvidenceType, UserProfile, DataRoot AS Path, IsDir, Size, Mtime, Ctime, Btime, Atime FROM Roots },
+        b={ SELECT 'Install' AS EvidenceType, NULL AS UserProfile, OSPath AS Path, IsDir, Size, Mtime, Ctime, Btime, Atime
+            FROM glob(globs=['C:/Users/*/AppData/Local/WisprFlow/**','C:/Users/*/AppData/Local/Programs/Wispr Flow/**','C:/Program Files/Wispr Flow/**'], accessor=Accessor)
+            WHERE NOT IsDir AND OSPath =~ '(?i)(Wispr Flow[.]exe|Update[.]exe|app[-].*[.]asar)$' })
+  - name: Processes
+    query: |
+      SELECT Pid, Ppid, Name, Exe, CommandLine, Username, CreateTime
+      FROM pslist() WHERE Name =~ '(?i)wispr.*flow|flow.*wispr' OR Exe =~ '(?i)wispr.*flow'
+  - name: Files
+    query: |
+      SELECT * FROM foreach(row=Roots, query={
+        SELECT UserProfile, OSPath, IsDir, Size, Mtime, Ctime, Btime, Atime
+        FROM glob(globs=DataRoot + '/**', accessor=Accessor)
+      })
+  - name: SQLiteSchema
+    query: |
+      SELECT * FROM foreach(row=DBs, query={
+        SELECT UserProfile, DBPath AS SourcePath, name AS ObjectName, type AS ObjectType, sql AS DDL
+        FROM sqlite(file=DBPath, accessor=Accessor, query="SELECT name,type,sql FROM sqlite_master ORDER BY type,name")
+      })
+  - name: SQLiteMetadata
+    query: |
+      SELECT * FROM foreach(row=DBs, query={
+        SELECT UserProfile, DBPath AS SourcePath, *
+        FROM sqlite(file=DBPath, accessor=Accessor, query="PRAGMA journal_mode; PRAGMA page_count; PRAGMA freelist_count; PRAGMA user_version;")
+      })
+  - name: Logs
+    query: |
+      SELECT * FROM foreach(row=Profiles, query={
+        SELECT UserProfile, OSPath, Size, Mtime, Ctime, Btime, Atime
+        FROM glob(globs=UserProfile + '/AppData/Roaming/Wispr Flow/Logs/**', accessor=Accessor)
+        WHERE NOT IsDir
+      })
+  - name: MicrophoneConsent
+    query: |
+      SELECT FullPath, Name, Data, Mtime FROM glob(globs='HKEY_USERS/*/Software/Microsoft/Windows/CurrentVersion/CapabilityAccessManager/ConsentStore/microphone/NonPackaged/**', accessor='registry')
+      WHERE FullPath =~ '(?i)wispr|flow'

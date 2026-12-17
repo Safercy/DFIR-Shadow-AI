@@ -1,0 +1,39 @@
+name: Custom.Windows.Applications.FirefliesDesktop.Collection
+type: CLIENT
+description: Bounded Fireflies profile inventory and raw acquisition. Capture LevelDB companion files, HTTP cache, Sentry, logs, any IndexedDB and recordings present. Depth 12, 64MiB/file, 256MiB total and 300 seconds by default. Live acquisition is not a coherent snapshot. GPU/code caches excluded. CollectContent=false inventories only. Sensitive authentication stores excluded unless IncludeAuthenticationStores=true. Missing roots and oversize files are reported. No memory dump or cloud access.
+parameters:
+  - name: RootGlob
+    default: C:/Users/*/AppData/Roaming/Fireflies
+    description: Fireflies profile root glob. Override for relocated profiles or forensic copies.
+  - name: Accessor
+    default: ntfs
+    description: Use ntfs on a live Windows volume, file for an offline copy.
+  - name: CollectContent
+    type: bool
+    default: false
+  - name: IncludeAuthenticationStores
+    type: bool
+    default: false
+  - name: MaxFileBytes
+    type: int
+    default: 67108864
+sources:
+  - name: Roots
+    query: SELECT * FROM if(condition=len(list=Roots),then={SELECT SourcePath,'Matched' AS Status FROM Roots},else={SELECT RootGlob AS SourcePath,'NoProfileMatched' AS Status FROM scope()})
+  - name: Inventory
+    query: SELECT OSPath AS SourcePath, Size, IsDir, Mtime, Ctime, Btime FROM glob(globs=RootGlob+'/**12',accessor=Accessor)
+  - name: Files
+    precondition: SELECT * FROM scope() WHERE CollectContent
+    query: |-
+      SELECT OSPath AS SourcePath, Size, Mtime, Ctime, Btime, Atime, timestamp(epoch=now()) AS CollectedAt,
+      if(condition=Size <= MaxFileBytes,then='Selected',else='ExcludedOversize') AS SelectionStatus,
+      if(condition=Size <= MaxFileBytes,then={SELECT upload(file=OSPath,accessor=Accessor) AS Result FROM scope()}) AS Acquisition
+      FROM glob(globs=RootGlob+'/**12',accessor=Accessor) WHERE NOT IsDir
+      AND NOT OSPath =~ '(?i)(GPUCache|Code Cache|DawnGraphiteCache|DawnWebGPUCache)'
+      AND (IncludeAuthenticationStores OR NOT OSPath =~ '''(?i)[\\/](Network|Local State)([\\/]|$)''')
+resources:
+  timeout: 300
+  max_upload_bytes: 268435456
+  max_rows: 30000
+export: |
+  LET Roots <= SELECT OSPath AS SourcePath FROM glob(globs=RootGlob, accessor=Accessor) WHERE IsDir

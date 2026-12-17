@@ -1,0 +1,48 @@
+name: Custom.Windows.Applications.LMStudio.BionicSessions
+type: CLIENT
+description: Parse Bionic projects, sessions, messages, drafts, file references and filesystem checkpoints directly from ng-sessions.sqlite.
+parameters:
+  - name: ProfileGlob
+    default: C:/Users/*
+  - name: Accessor
+    default: ntfs
+precondition: SELECT OS FROM info() WHERE OS='windows'
+export: |
+  LET Profiles=SELECT OSPath AS UserProfile FROM glob(globs=ProfileGlob,accessor=Accessor) WHERE IsDir
+  LET DBs=SELECT * FROM foreach(row=Profiles,query={
+    SELECT UserProfile,OSPath AS DBPath,
+      if(condition=OSPath=~'(?i)projects',then=parse_string_with_regex(string=OSPath,regex='(?i)projects.(?P<ProjectIdentifier>[0-9a-f-]{36})').ProjectIdentifier,else='default-project-identifier') AS ProjectIdentifier
+    FROM glob(globs=UserProfile+'/.lmstudio/apps/bionic/**/ng-sessions.sqlite',accessor=Accessor) WHERE NOT IsDir })
+sources:
+  - name: Projects
+    query: |
+      SELECT * FROM foreach(row=Profiles,query={
+        SELECT UserProfile,OSPath AS SourcePath,parse_json(data=read_file(filename=OSPath,accessor=Accessor,length=1048576)) AS Project
+        FROM glob(globs=UserProfile+'/.lmstudio/apps/bionic/projects/*/project.json',accessor=Accessor) WHERE NOT IsDir })
+  - name: Sessions
+    query: |
+      SELECT * FROM foreach(row=DBs,query={
+        SELECT UserProfile,DBPath,ProjectIdentifier,session_id,session_name,suggested_session_name,
+          committed_head_entry_id,timestamp(epoch=updated_timestamp/1000) AS Updated,
+          is_transient,is_temporary,has_unread,parent_session_id,companion_session_as,
+          parse_json(data=session_json) AS Session,parse_json(data=user_draft_json) AS UserDraft,
+          parse_json(data=latest_user_message_edit_draft_json) AS LatestUserMessageEditDraft,
+          parse_json(data=queued_user_turn_edit_draft_json) AS QueuedUserTurnEditDraft
+        FROM sqlite(file=DBPath,accessor=Accessor,query='SELECT * FROM sessions ORDER BY updated_timestamp') })
+  - name: Entries
+    query: |
+      SELECT * FROM foreach(row=DBs,query={
+        SELECT UserProfile,DBPath,ProjectIdentifier,id,previous_id,redirect_to_id,referenced_session_id,
+          resource_namespace,resource_identifier,parse_json(data=entry_json) AS Entry
+        FROM sqlite(file=DBPath,accessor=Accessor,query='SELECT * FROM chat_entries') })
+  - name: Attachments
+    query: |
+      SELECT * FROM foreach(row=DBs,query={
+        SELECT UserProfile,DBPath,ProjectIdentifier,source_kind,source_id,file_sha256_base64,file_store_key
+        FROM sqlite(file=DBPath,accessor=Accessor,query='SELECT * FROM file_references') })
+  - name: Checkpoints
+    query: |
+      SELECT * FROM foreach(row=DBs,query={
+        SELECT UserProfile,DBPath,ProjectIdentifier,id,type,path,file_sha256_base64,external,
+          timestamp(epoch=created_timestamp/1000) AS Created,chat_entry_id,session_id,user_prompt
+        FROM sqlite(file=DBPath,accessor=Accessor,query='SELECT * FROM global_checkpoint_log ORDER BY id') })
